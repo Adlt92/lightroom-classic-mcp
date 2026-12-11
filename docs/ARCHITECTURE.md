@@ -38,16 +38,14 @@ the plugin and MCP server loosely coupled.
 
 ### 4. The managed startup script closes the reliability gap
 
-`scripts/start_managed_server.sh` does four important things:
+`scripts/start_managed_server.sh` does three things:
 
-1. refreshes the plugin install
+1. refreshes the plugin install, unless told not to
 2. optionally launches Lightroom if the user enabled auto-launch
-3. waits until the bridge is ready
-4. launches the long-lived MCP server
+3. launches the long-lived MCP server
 
-That wrapper is the main reason the setup feels smooth day to day on the
-original machine, but clean-install testing showed that automatic app launch
-should be opt-in, not the default.
+The server does not wait for Lightroom. It connects on the first tool call, so a
+client started before Lightroom keeps its tools for the whole session.
 
 ### 5. Validation happens before Lightroom writes
 

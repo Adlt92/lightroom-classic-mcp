@@ -286,11 +286,9 @@ The managed launcher is the reason this project behaves reliably on a normal
 local Lightroom setup:
 
 - it refreshes the plugin bundle before each run unless you opt out
-- it fails fast if Lightroom is closed, unless you explicitly enable auto-launch
-- it waits for Lightroom to publish the bridge port file
-- it only starts the MCP server after that handshake exists
-
-That preserves the same startup model this project uses successfully in local development.
+- it starts even when Lightroom is closed, and connects on the first tool call
+- it reconnects after Lightroom or the plugin restarts
+- it never sends a write twice: when the reply to a write is lost, the tool says the outcome is unknown
 
 ## Configuration
 
@@ -298,8 +296,6 @@ Optional environment variables:
 
 - `LIGHTROOM_SKIP_INSTALL=1` skips plugin reinstall
 - `LIGHTROOM_AUTO_LAUNCH=1` opens Lightroom automatically when the managed server starts
-- `LIGHTROOM_FORCE_RESTART=1` force restarts Lightroom before launch
-- `LIGHTROOM_WAIT_SECONDS=180` changes the bridge wait timeout
 - `LIGHTROOM_ROOT=/custom/path` overrides the default Lightroom support directory during install
 - `LIGHTROOM_WRITE_PREFS=0` skips the automatic Lightroom plugin-loader preference update
 - `LIGHTROOM_VENV_DIR=/custom/venv/path` overrides the Python runtime location

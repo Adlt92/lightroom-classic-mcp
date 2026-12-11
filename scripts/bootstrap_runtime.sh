@@ -12,10 +12,8 @@ fi
 VENV_PYTHON="$VENV_DIR/bin/python3"
 VENV_PIP="$VENV_DIR/bin/pip"
 
-if ! "$VENV_PYTHON" - <<'PY' >/dev/null 2>&1
-import importlib.util
-raise SystemExit(0 if importlib.util.find_spec("mcp") else 1)
-PY
+# Import what the server imports: an installed but incompatible mcp must be replaced too.
+if ! "$VENV_PYTHON" -c "from mcp.server.fastmcp import FastMCP; import anyio, pydantic" >/dev/null 2>&1
 then
   "$VENV_PIP" install --quiet --upgrade pip >&2
   "$VENV_PIP" install --quiet -e "$PROJECT_DIR" >&2

@@ -6,11 +6,38 @@ import json
 import logging
 import time
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 LOGGER = logging.getLogger(__name__)
+
+# Max bytes per newline-delimited message. asyncio's default (64 KiB) is too small
+# for develop settings of photos with many masks/retouch spots, and for previews.
+STREAM_LIMIT = 16 * 1024 * 1024
+
+# Commands that only read. They are the only ones that may be sent a second time
+# when the reply is lost: replaying a write could rotate or copy a photo twice.
+READ_COMMANDS = frozenset(
+    {
+        "system.ping",
+        "system.status",
+        "system.list_commands",
+        "system.can_undo",
+        "catalog.get_selected_photos",
+        "catalog.get_active_photo",
+        "catalog.find_photo_by_path",
+        "catalog.list_collections",
+        "develop.get_settings",
+        "develop.get_param_range",
+        "develop.list_params",
+        "develop.list_param_ranges",
+        "develop.list_snapshots",
+        "develop.list_lr_presets",
+        "masks.get_local_settings",
+        "masks.list_local_params",
+    }
+)
 
 
 class BridgeError(RuntimeError):
@@ -22,120 +49,70 @@ class BridgeConnectionError(BridgeError):
 
 
 class BridgeCommandError(BridgeError):
-    """Raised when a command fails or times out."""
+    """Raised when Lightroom reports that a command failed."""
+
+
+class BridgeOutcomeUnknownError(BridgeError):
+    """Raised when a write was sent but its reply never came back."""
+
+
+class _ReplyLostError(BridgeError):
+    """The command was sent, but the reply timed out or the socket closed."""
 
 
 @dataclass
 class BridgeConfig:
     host: str = "127.0.0.1"
     port_file: Path = Path("/tmp/lightroom_mcp_custom_ports.json")
-    connect_timeout_s: float = 20.0
+    connect_timeout_s: float = 10.0
     command_timeout_s: float = 30.0
     reconnect_attempts: int = 1
     reconnect_backoff_s: float = 0.5
-    max_port_file_age_s: float = 3600.0
+
+
+@dataclass(eq=False)
+class _Connection:
+    """One pair of plugin sockets, with the requests waiting on it.
+
+    Keeping this state together means a late failure on an old connection can
+    never tear down the one that replaced it.
+    """
+
+    rx_reader: asyncio.StreamReader
+    rx_writer: asyncio.StreamWriter
+    tx_reader: asyncio.StreamReader
+    tx_writer: asyncio.StreamWriter
+    pending: dict[str, asyncio.Future[dict[str, Any]]] = field(default_factory=dict)
+    tasks: list[asyncio.Task[None]] = field(default_factory=list)
+    closed: bool = False
+
+
+async def _close_writer(writer: asyncio.StreamWriter) -> None:
+    # Abort first so Lightroom sees a hard close and drops stale sender sockets.
+    with contextlib.suppress(Exception):
+        writer.transport.abort()
+    writer.close()
+    with contextlib.suppress(Exception):
+        await writer.wait_closed()
 
 
 class AsyncLightroomBridge:
     def __init__(self, config: BridgeConfig | None = None) -> None:
         self.config = config or BridgeConfig()
         self._lock = asyncio.Lock()
-        self._pending: dict[str, asyncio.Future[dict[str, Any]]] = {}
-
-        self._rx_reader: asyncio.StreamReader | None = None
-        self._rx_writer: asyncio.StreamWriter | None = None
-        self._tx_reader: asyncio.StreamReader | None = None
-        self._tx_writer: asyncio.StreamWriter | None = None
-        self._reader_tasks: list[asyncio.Task[None]] = []
-
-    async def connect(self) -> None:
-        async with self._lock:
-            if self.is_connected:
-                return
-
-            deadline = time.monotonic() + self.config.connect_timeout_s
-            last_error: Exception | None = None
-
-            while time.monotonic() < deadline:
-                send_port, receive_port = await self._wait_for_ports(deadline=deadline)
-
-                rx_reader: asyncio.StreamReader | None = None
-                rx_writer: asyncio.StreamWriter | None = None
-                tx_reader: asyncio.StreamReader | None = None
-                tx_writer: asyncio.StreamWriter | None = None
-                try:
-                    # Plugin's "send" socket -> we read responses/events from it.
-                    rx_reader, rx_writer = await asyncio.open_connection(self.config.host, send_port)
-                    # Plugin's "receive" socket -> we write requests to it (and may also
-                    # receive protocol acks or replies depending on socket state).
-                    tx_reader, tx_writer = await asyncio.open_connection(self.config.host, receive_port)
-                except OSError as exc:
-                    if rx_writer is not None:
-                        rx_writer.close()
-                        with contextlib.suppress(Exception):
-                            await rx_writer.wait_closed()
-                    if tx_writer is not None:
-                        tx_writer.close()
-                        with contextlib.suppress(Exception):
-                            await tx_writer.wait_closed()
-                    last_error = exc
-                    LOGGER.warning(
-                        "Failed to connect to plugin sockets (send=%s, receive=%s): %s. Retrying.",
-                        send_port,
-                        receive_port,
-                        exc,
-                    )
-                    await asyncio.sleep(0.25)
-                    continue
-
-                self._rx_reader = rx_reader
-                self._rx_writer = rx_writer
-                self._tx_reader = tx_reader
-                self._tx_writer = tx_writer
-                self._reader_tasks = [
-                    asyncio.create_task(
-                        self._read_loop(self._rx_reader, "send-port"),
-                        name="lightroom-bridge-reader-send",
-                    ),
-                    asyncio.create_task(
-                        self._read_loop(self._tx_reader, "receive-port"),
-                        name="lightroom-bridge-reader-receive",
-                    ),
-                ]
-
-                LOGGER.info(
-                    "Connected to Lightroom bridge on ports send=%s receive=%s",
-                    send_port,
-                    receive_port,
-                )
-                return
-
-            raise BridgeConnectionError(
-                "Timed out connecting to Lightroom plugin sockets."
-                + (f" Last error: {last_error}" if last_error else "")
-            )
-
-    async def close(self) -> None:
-        async with self._lock:
-            if self._reader_tasks:
-                for task in self._reader_tasks:
-                    task.cancel()
-                for task in self._reader_tasks:
-                    with contextlib.suppress(asyncio.CancelledError):
-                        await task
-                self._reader_tasks = []
-
-            await self._invalidate_connection("Bridge was closed")
+        self._conn: _Connection | None = None
 
     @property
     def is_connected(self) -> bool:
-        return (
-            self._tx_writer is not None
-            and self._rx_reader is not None
-            and self._tx_reader is not None
-            and bool(self._reader_tasks)
-            and all(not task.done() for task in self._reader_tasks)
-        )
+        return self._conn is not None and not self._conn.closed
+
+    async def connect(self) -> None:
+        await self._ensure_connection()
+
+    async def close(self) -> None:
+        async with self._lock:
+            if self._conn is not None:
+                await self._drop(self._conn, "Bridge was closed")
 
     async def send_command(
         self,
@@ -149,185 +126,178 @@ class AsyncLightroomBridge:
         attempts = max(1, int(self.config.reconnect_attempts) + 1)
         last_error: BridgeError | None = None
         for attempt in range(attempts):
+            if attempt:
+                await asyncio.sleep(self.config.reconnect_backoff_s * attempt)
             try:
-                return await self._send_command_once(
-                    command=command,
-                    params=params,
-                    timeout_s=timeout_s,
-                )
+                return await self._send_command_once(command, params, timeout_s)
             except BridgeConnectionError as exc:
+                # Nothing was sent, so trying again is safe for any command.
                 last_error = exc
-                await self._invalidate_connection(str(exc))
-                if attempt + 1 >= attempts:
-                    break
-                await asyncio.sleep(self.config.reconnect_backoff_s * (attempt + 1))
-            except BridgeCommandError as exc:
-                # A timeout on the first command after reconnect often means the
-                # plugin has a stale sender socket; force reconnect and retry.
-                if "command timed out:" not in str(exc):
-                    raise
+            except _ReplyLostError as exc:
+                if command not in READ_COMMANDS:
+                    raise BridgeOutcomeUnknownError(
+                        f"{command}: no reply from Lightroom ({exc}). The change may or may not "
+                        "have been applied, so it was not sent again. Read the current state "
+                        "before retrying, and check Lightroom for an open dialog."
+                    ) from exc
                 last_error = exc
-                await self._invalidate_connection(str(exc))
-                if attempt + 1 >= attempts:
-                    break
-                await asyncio.sleep(self.config.reconnect_backoff_s * (attempt + 1))
 
-        raise BridgeConnectionError(
-            f"command failed after reconnect attempts: {command}"
-            + (f" ({last_error})" if last_error else "")
-        )
+        raise BridgeConnectionError(f"{command} failed after {attempts} attempt(s): {last_error}")
 
     async def _send_command_once(
         self,
         command: str,
-        params: dict[str, Any] | None = None,
-        timeout_s: float | None = None,
+        params: dict[str, Any] | None,
+        timeout_s: float | None,
     ) -> dict[str, Any]:
-        if not self.is_connected:
-            await self.connect()
+        conn = await self._ensure_connection()
 
         request_id = str(uuid.uuid4())
-        loop = asyncio.get_running_loop()
-        future: asyncio.Future[dict[str, Any]] = loop.create_future()
-        self._pending[request_id] = future
-
-        payload = {
-            "id": request_id,
-            "command": command,
-            "params": params or {},
-        }
+        future: asyncio.Future[dict[str, Any]] = asyncio.get_running_loop().create_future()
+        conn.pending[request_id] = future
+        payload = {"id": request_id, "command": command, "params": params or {}}
         message = json.dumps(payload, separators=(",", ":")) + "\n"
-
-        writer = self._tx_writer
-        if writer is None:
-            self._pending.pop(request_id, None)
-            raise BridgeConnectionError("bridge writer is unavailable")
-
-        try:
-            writer.write(message.encode("utf-8"))
-            await writer.drain()
-        except OSError as exc:
-            self._pending.pop(request_id, None)
-            raise BridgeConnectionError(f"failed writing command '{command}': {exc}") from exc
-
         timeout = timeout_s if timeout_s is not None else self.config.command_timeout_s
+
         try:
-            response = await asyncio.wait_for(future, timeout=timeout)
-        except asyncio.TimeoutError as exc:
-            self._pending.pop(request_id, None)
-            raise BridgeCommandError(f"command timed out: {command}") from exc
+            try:
+                conn.tx_writer.write(message.encode("utf-8"))
+                await conn.tx_writer.drain()
+                response = await asyncio.wait_for(future, timeout=timeout)
+            except asyncio.TimeoutError as exc:
+                # The plugin may hold a stale sender socket: reconnect next time.
+                await self._drop(conn, f"{command} timed out")
+                raise _ReplyLostError(f"no answer after {timeout:g}s") from exc
+            except OSError as exc:
+                await self._drop(conn, str(exc))
+                raise _ReplyLostError(str(exc)) from exc
+        finally:
+            conn.pending.pop(request_id, None)
 
         if not response.get("success", False):
             err = response.get("error") or {}
             code = err.get("code", "UNKNOWN")
-            message = err.get("message", "unknown Lightroom error")
-            raise BridgeCommandError(f"{command} failed ({code}): {message}")
+            detail = err.get("message", "unknown Lightroom error")
+            raise BridgeCommandError(f"{command} failed ({code}): {detail}")
 
         return response.get("result", {})
 
-    async def _wait_for_ports(self, deadline: float | None = None) -> tuple[int, int]:
-        if deadline is None:
+    async def _ensure_connection(self) -> _Connection:
+        async with self._lock:
+            if self._conn is not None and not self._conn.closed:
+                return self._conn
+
             deadline = time.monotonic() + self.config.connect_timeout_s
-        while True:
-            if self.config.port_file.exists():
-                try:
-                    payload = json.loads(self.config.port_file.read_text(encoding="utf-8"))
-                    send_port = int(payload["send_port"])
-                    receive_port = int(payload["receive_port"])
+            last_error: Exception | None = None
+            while True:
+                ports = self._read_ports()
+                if ports is not None:
+                    try:
+                        self._conn = await self._open(*ports)
+                        return self._conn
+                    except OSError as exc:
+                        # Left over from a closed Lightroom, or the plugin is
+                        # restarting and about to write new ports.
+                        last_error = exc
+                if time.monotonic() >= deadline:
+                    break
+                await asyncio.sleep(0.25)
 
-                    # Stale metadata should not be fatal; log and continue waiting.
-                    started_at = payload.get("started_at")
-                    if started_at is not None:
-                        try:
-                            age_s = time.time() - float(started_at)
-                            if age_s > self.config.max_port_file_age_s:
-                                LOGGER.warning(
-                                    "Ignoring stale Lightroom port file (age %.1fs): %s",
-                                    age_s,
-                                    self.config.port_file,
-                                )
-                                await asyncio.sleep(0.25)
-                                continue
-                        except (TypeError, ValueError):
-                            LOGGER.debug("Port file has non-numeric started_at: %r", started_at)
-
-                    return send_port, receive_port
-                except (ValueError, KeyError, json.JSONDecodeError) as exc:
-                    raise BridgeConnectionError(
-                        f"Invalid port file format at {self.config.port_file}: {exc}"
-                    ) from exc
-
-            if time.monotonic() >= deadline:
+            if last_error is not None:
                 raise BridgeConnectionError(
-                    "Timed out waiting for Lightroom plugin port file. "
-                    "Ensure plugin 'Lightroom MCP Custom' is installed and enabled."
+                    "Cannot reach the Lightroom plugin. Lightroom Classic is probably closed, or "
+                    "showing a dialog. Open it and bring its window to the front once. "
+                    f"({last_error})"
                 )
+            raise BridgeConnectionError(
+                "The Lightroom plugin is not running. Open Lightroom Classic, bring its window to "
+                "the front once, and check that 'Lightroom MCP Custom' is enabled in Plug-in Manager."
+            )
 
-            await asyncio.sleep(0.25)
+    def _read_ports(self) -> tuple[int, int] | None:
+        """Return the plugin's (send, receive) ports, or None if not published yet.
 
-    async def _invalidate_connection(self, reason: str) -> None:
-        tx_writer, rx_writer = self._tx_writer, self._rx_writer
+        The age of the file says nothing about the plugin: Lightroom can stay open
+        for days. Only connecting tells whether the ports are alive.
+        """
+        try:
+            payload = json.loads(self.config.port_file.read_text(encoding="utf-8"))
+            return int(payload["send_port"]), int(payload["receive_port"])
+        except FileNotFoundError:
+            return None
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            # The plugin may be halfway through writing the file.
+            LOGGER.debug("Port file not readable yet: %s", exc)
+            return None
 
-        self._tx_writer = None
-        self._tx_reader = None
-        self._rx_writer = None
-        self._rx_reader = None
-        self._reader_tasks = []
+    async def _open(self, send_port: int, receive_port: int) -> _Connection:
+        host = self.config.host
+        # Plugin's "send" socket -> we read responses/events from it.
+        rx_reader, rx_writer = await asyncio.open_connection(host, send_port, limit=STREAM_LIMIT)
+        try:
+            # Plugin's "receive" socket -> we write requests to it, and may also
+            # receive protocol acks or replies on it.
+            tx_reader, tx_writer = await asyncio.open_connection(
+                host, receive_port, limit=STREAM_LIMIT
+            )
+        except OSError:
+            await _close_writer(rx_writer)
+            raise
 
-        seen: set[int] = set()
-        for writer in (tx_writer, rx_writer):
-            if writer is not None:
-                marker = id(writer)
-                if marker in seen:
-                    continue
-                seen.add(marker)
-                # Abort transport first to ensure Lightroom sees a hard close
-                # and drops stale sender sockets between short-lived clients.
-                try:
-                    writer.transport.abort()
-                except Exception:
-                    pass
-                writer.close()
-                with contextlib.suppress(Exception):
-                    await writer.wait_closed()
+        conn = _Connection(rx_reader, rx_writer, tx_reader, tx_writer)
+        conn.tasks = [
+            asyncio.create_task(self._read_loop(conn, rx_reader, "send-port")),
+            asyncio.create_task(self._read_loop(conn, tx_reader, "receive-port")),
+        ]
+        LOGGER.info("Connected to Lightroom on ports send=%s receive=%s", send_port, receive_port)
+        return conn
 
-        for request_id, future in list(self._pending.items()):
-            self._pending.pop(request_id, None)
-            if not future.done():
-                future.set_exception(BridgeConnectionError(reason))
-
-    async def _read_loop(self, reader: asyncio.StreamReader | None, label: str) -> None:
-        if reader is None:
+    async def _drop(self, conn: _Connection, reason: str) -> None:
+        if conn.closed:
             return
+        conn.closed = True
+        if self._conn is conn:
+            self._conn = None
 
+        # Fail waiting requests first, so they report the real cause and not the
+        # "socket closed" that closing the sibling socket triggers.
+        for future in conn.pending.values():
+            if not future.done():
+                future.set_exception(_ReplyLostError(reason))
+        conn.pending.clear()
+
+        current = asyncio.current_task()
+        for task in conn.tasks:
+            if task is not current:
+                task.cancel()
+        for writer in (conn.tx_writer, conn.rx_writer):
+            await _close_writer(writer)
+
+    async def _read_loop(
+        self, conn: _Connection, reader: asyncio.StreamReader, label: str
+    ) -> None:
         try:
             while True:
                 line = await reader.readline()
                 if not line:
-                    raise BridgeConnectionError(f"Lightroom bridge {label} socket closed")
+                    raise ConnectionError(f"Lightroom closed the {label} socket")
 
                 raw = line.decode("utf-8", errors="replace").strip()
-                if not raw:
-                    continue
-                if raw.lower() == "ok":
-                    # LrSocket control acknowledgement, not a JSON payload.
+                if not raw or raw.lower() == "ok":
+                    # "ok" is an LrSocket acknowledgement, not a JSON payload.
                     continue
 
                 try:
                     message = json.loads(raw)
                 except json.JSONDecodeError:
-                    LOGGER.debug("Dropping non-JSON message from Lightroom (%s): %r", label, raw)
+                    LOGGER.debug("Dropping non-JSON message from Lightroom (%s)", label)
                     continue
 
-                request_id = message.get("id")
-                if request_id and request_id in self._pending:
-                    future = self._pending.pop(request_id)
-                    if not future.done():
-                        future.set_result(message)
-                else:
-                    LOGGER.debug("Bridge event: %s", message)
+                future = conn.pending.pop(message.get("id") or "", None)
+                if future is not None and not future.done():
+                    future.set_result(message)
         except asyncio.CancelledError:
             raise
-        except Exception as exc:  # pragma: no cover
-            LOGGER.error("Bridge reader loop stopped (%s): %s", label, exc)
-            await self._invalidate_connection(str(exc))
+        except Exception as exc:
+            LOGGER.info("Lightroom connection ended: %s", exc)
+            await self._drop(conn, str(exc))
