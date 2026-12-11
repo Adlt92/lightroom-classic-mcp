@@ -5,6 +5,7 @@ local LrStringUtils = import "LrStringUtils"
 local LrTasks = import "LrTasks"
 
 local ActionUtils = require "ActionUtils"
+local DevelopSession = require "DevelopSession"
 
 local PreviewActions = {}
 
@@ -43,6 +44,18 @@ local function edgeOf(params, default)
     return math.floor(math.min(MAX_EDGE, math.max(MIN_EDGE, edge)))
 end
 
+-- Lightroom answers with a cached preview at least as large as asked, which can
+-- be far larger. The server scales it down.
+local function renderWithin(photo, edge, deadline)
+    local wanted = edge
+    local data = render(photo, wanted, deadline)
+    while #data > MAX_IMAGE_BYTES and wanted > MIN_EDGE do
+        wanted = math.max(MIN_EDGE, math.floor(wanted / 2))
+        data = render(photo, wanted, deadline)
+    end
+    return data
+end
+
 function PreviewActions.getPreviews(params)
     local photos, missing
     if params.local_ids == nil and params.all_selected ~= true then
@@ -59,15 +72,12 @@ function PreviewActions.getPreviews(params)
             remaining[#remaining + 1] = photo.localIdentifier
         else
             local ok, jpeg = LrTasks.pcall(function()
-                local wanted = edge
-                local data = render(photo, wanted, deadline)
-                -- Lightroom answers with a cached preview at least as large as
-                -- asked, which can be far larger.
-                while #data > MAX_IMAGE_BYTES and wanted > MIN_EDGE do
-                    wanted = math.max(MIN_EDGE, math.floor(wanted / 2))
-                    data = render(photo, wanted, deadline)
+                if DevelopSession.isOpen(photo) then
+                    return DevelopSession.outsideDevelop("preview", function()
+                        return renderWithin(photo, edge, deadline)
+                    end)
                 end
-                return data
+                return renderWithin(photo, edge, deadline)
             end)
             local entry = {
                 local_id = photo.localIdentifier,

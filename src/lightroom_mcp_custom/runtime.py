@@ -77,6 +77,21 @@ mcp = FastMCP(name="lightroom-classic-mcp", instructions=INSTRUCTIONS)
 bridge = AsyncLightroomBridge(BridgeConfig(read_only=READ_ONLY))
 
 
+def _refuse_unknown_arguments(name: str) -> None:
+    """Make a misspelled argument an error.
+
+    FastMCP drops it without a word, so a wrong spelling of local_ids would change
+    the selected photos instead.
+    """
+    registered = mcp._tool_manager.get_tool(name)
+    if registered is None:
+        raise RuntimeError(f"tool {name} was not registered")
+    model = registered.fn_metadata.arg_model
+    model.model_config["extra"] = "forbid"
+    model.model_rebuild(force=True)
+    registered.parameters["additionalProperties"] = False
+
+
 def tool(
     toolset: str, *, write: bool = False, destructive: bool = False, **options: Any
 ) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
@@ -90,6 +105,7 @@ def tool(
                 readOnlyHint=not write, destructiveHint=destructive, openWorldHint=False
             )
             mcp.tool(annotations=annotations, **options)(function)
+            _refuse_unknown_arguments(function.__name__)
         return function
 
     return decorate

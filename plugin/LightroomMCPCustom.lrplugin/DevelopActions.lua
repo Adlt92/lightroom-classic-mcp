@@ -1,4 +1,5 @@
 local LrApplication = import "LrApplication"
+local LrApplicationView = import "LrApplicationView"
 local LrDevelopController = import "LrDevelopController"
 local LrTasks = import "LrTasks"
 local hasLrUndo, LrUndo = pcall(import, "LrUndo")
@@ -23,7 +24,16 @@ local AUTO_TONE_KEYS = {
     "Exposure2012", "Contrast2012", "Highlights2012", "Shadows2012", "Whites2012", "Blacks2012",
     "Vibrance", "Saturation",
 }
-local AUTO_WHITE_BALANCE_KEYS = { "WhiteBalance", "Temperature", "Tint" }
+local AUTO_WHITE_BALANCE_KEYS = {
+    "WhiteBalance", "Temperature", "Tint", "IncrementalTemperature", "IncrementalTint",
+}
+-- Lightroom can ignore a command sent while the photo is still opening.
+local CHANGE_ATTEMPTS = 3
+local CHANGE_SECONDS = 3
+
+local BALANCE_KEYS = { Temperature = true, Tint = true, IncrementalTemperature = true, IncrementalTint = true }
+-- Raw files and rendered ones do not share profiles.
+local PROFILE_KEYS = { Look = true, CameraProfile = true, CameraProfileDigest = true }
 
 -- Never copied between photos: they describe one image, not a look.
 local PER_PHOTO_KEYS = {
@@ -51,18 +61,28 @@ end
 local function writeAndVerify(photos, missing, params, plan)
     local historyName = type(params.history_name) == "string" and params.history_name ~= ""
         and params.history_name or nil
-    local plans = {}
+    local plans, ready, unsuitable = {}, {}, {}
     for _, photo in ipairs(photos) do
-        local settings, askedAs = plan(photo, settingsOf(photo))
-        plans[photo] = { settings = settings, askedAs = askedAs }
+        local ok, settings, askedAs = LrTasks.pcall(plan, photo, settingsOf(photo))
+        if ok then
+            plans[photo] = { settings = settings, askedAs = askedAs }
+            ready[#ready + 1] = photo
+        else
+            unsuitable[#unsuitable + 1] = { local_id = photo.localIdentifier, error = tostring(settings) }
+        end
     end
 
-    local written, failures
-    ActionUtils.write("MCP Apply Develop Settings", function()
-        written, failures = ActionUtils.eachPhoto(photos, function(photo)
-            photo:applyDevelopSettings(plans[photo].settings, historyName, params.flatten_auto_now == true)
+    local written, failures = {}, {}
+    if #ready > 0 then
+        ActionUtils.write("MCP Apply Develop Settings", function()
+            written, failures = ActionUtils.eachPhoto(ready, function(photo)
+                photo:applyDevelopSettings(plans[photo].settings, historyName, params.flatten_auto_now == true)
+            end)
         end)
-    end)
+    end
+    for _, failure in ipairs(unsuitable) do
+        failures[#failures + 1] = failure
+    end
 
     local updated, incomplete, anythingApplied = {}, {}, false
     for _, photo in ipairs(written) do
@@ -182,10 +202,12 @@ function DevelopActions.copySettings(params)
         local settings, askedAs = {}, {}
         -- "As Shot" means each photo's own balance, and raw files do not share
         -- a temperature scale with rendered ones.
-        local skipBalance = from.WhiteBalance == "As Shot" or isRendered(source) ~= isRendered(photo)
+        local otherKind = isRendered(source) ~= isRendered(photo)
+        local skipBalance = from.WhiteBalance == "As Shot" or otherKind
         for key, value in pairs(chosen) do
-            local isBalance = key == "Temperature" or key == "Tint"
-            if not (skipBalance and (isBalance or (key == "WhiteBalance" and value ~= "As Shot"))) then
+            local isBalance = BALANCE_KEYS[key]
+            if not (skipBalance and (isBalance or (key == "WhiteBalance" and value ~= "As Shot")))
+                and not (otherKind and PROFILE_KEYS[key]) then
                 settings[key] = value
                 askedAs[key] = key
             end
@@ -203,7 +225,13 @@ local function readRange(parameter)
     if ok and type(low) == "number" and type(high) == "number" then
         return low, high
     end
-    return nil, nil, ok and "Lightroom reports no range" or tostring(low)
+    if not ok then
+        return nil, nil, tostring(low)
+    end
+    if LrApplicationView.getCurrentModuleName() ~= "develop" then
+        return nil, nil, "Lightroom only gives ranges while a photo is open in Develop. Use list_develop_groups."
+    end
+    return nil, nil, "Lightroom reports no range"
 end
 
 function DevelopActions.getParamRange(params)
@@ -302,18 +330,40 @@ end
 DevelopActions.autoTone = autoCommand("auto_tone", "setAutoTone", AUTO_TONE_KEYS)
 DevelopActions.autoWhiteBalance = autoCommand("auto_white_balance", "setAutoWhiteBalance", AUTO_WHITE_BALANCE_KEYS)
 
-function DevelopActions.resetCurrentPhoto(params)
-    ActionUtils.requireConfirm(params, "Resetting all develop adjustments")
-    local photo = ActionUtils.resolveOne(params)
-    local result = DevelopSession.forEach("reset", { photo }, SESSION_BUDGET_SECONDS, function()
-        LrDevelopController.resetAllDevelopAdjustments()
-        DevelopSession.flush()
+-- Runs change() on a photo open in Develop until its settings differ. Returns
+-- false when they never moved, which is right if there was nothing to change.
+local function changeOpenPhoto(toolName, photo, change)
+    local changed = false
+    local result = DevelopSession.forEach(toolName, { photo }, SESSION_BUDGET_SECONDS, function()
+        local before = settingsOf(photo)
+        for _ = 1, CHANGE_ATTEMPTS do
+            DevelopSession.assertActive(photo)
+            change()
+            DevelopSession.flush()
+            changed = waitFor(function()
+                return not DevelopKeys.same(nil, before, settingsOf(photo))
+            end, CHANGE_SECONDS)
+            if changed then
+                break
+            end
+        end
         return { status = "applied" }
     end)
     if result.failed > 0 then
-        fail("Reset failed: " .. result.results[1].reason)
+        fail(result.results[1].reason)
     end
-    return { reset = true, local_id = photo.localIdentifier }
+    return changed
+end
+
+local UNCHANGED_NOTE = "The settings did not move. They may already have been like this: check the photo."
+
+function DevelopActions.resetCurrentPhoto(params)
+    ActionUtils.requireConfirm(params, "Resetting all develop adjustments")
+    local photo = ActionUtils.resolveOne(params)
+    local changed = changeOpenPhoto("reset", photo, function()
+        LrDevelopController.resetAllDevelopAdjustments()
+    end)
+    return { reset = changed, note = not changed and UNCHANGED_NOTE or nil, local_id = photo.localIdentifier }
 end
 
 -- ── Undo / Redo ───────────────────────────────────────────────────
@@ -376,7 +426,7 @@ end
 local function snapshotsOf(photo)
     local out = {}
     for _, snapshot in ipairs(photo:getDevelopSnapshots() or {}) do
-        out[#out + 1] = { id = snapshot.snapshotID, name = snapshot.snapshotName }
+        out[#out + 1] = { id = snapshot.snapshotID, name = snapshot.name }
     end
     return out
 end
@@ -396,12 +446,40 @@ end
 
 function DevelopActions.createSnapshot(params)
     local name = ActionUtils.requireString(params, "name")
-    local photo = ActionUtils.resolveOne(params)
-    local snapshotId
+    local photos, missing = ActionUtils.resolveTargets(params)
+    local known = {}
+    for _, photo in ipairs(photos) do
+        for _, snapshot in ipairs(snapshotsOf(photo)) do
+            known[tostring(snapshot.id)] = true
+        end
+    end
+    local done, failures
     ActionUtils.write("MCP Create Snapshot", function()
-        snapshotId = photo:createDevelopSnapshot(name)
+        done, failures = ActionUtils.eachPhoto(photos, function(photo)
+            photo:createDevelopSnapshot(name)
+        end)
     end)
-    return { created = true, snapshot_name = name, snapshot_id = snapshotId, local_id = photo.localIdentifier }
+    local made = {}
+    for _, photo in ipairs(done) do
+        local id
+        waitFor(function()
+            for _, snapshot in ipairs(snapshotsOf(photo)) do
+                if not known[tostring(snapshot.id)] then
+                    id = snapshot.id
+                end
+            end
+            return id ~= nil
+        end, READ_BACK_SECONDS)
+        if id then
+            made[#made + 1] = { local_id = photo.localIdentifier, snapshot_id = id }
+        else
+            failures[#failures + 1] = { local_id = photo.localIdentifier, error = "Lightroom shows no new snapshot" }
+        end
+    end
+    if #made == 0 then
+        fail("No snapshot was created. " .. tostring(failures[1] and failures[1].error))
+    end
+    return { created = #made, snapshot_name = name, snapshots = made, failures = failures, missing_ids = missing }
 end
 
 function DevelopActions.listSnapshots(params)
@@ -413,23 +491,39 @@ end
 function DevelopActions.applySnapshot(params)
     local photo = ActionUtils.resolveOne(params)
     local snapshot = requireSnapshot(photo, params)
-    ActionUtils.write("MCP Apply Snapshot", function()
-        photo:applyDevelopSnapshot(snapshot.id)
+    -- Outside Develop, Lightroom ignores this call and the deletion below.
+    local changed = changeOpenPhoto("apply_snapshot", photo, function()
+        ActionUtils.write("MCP Apply Snapshot", function()
+            photo:applyDevelopSnapshot(snapshot.id)
+        end)
     end)
-    return { applied = true, snapshot_id = snapshot.id, snapshot_name = snapshot.name, local_id = photo.localIdentifier }
+    return { applied = changed, note = not changed and UNCHANGED_NOTE or nil, snapshot_id = snapshot.id, snapshot_name = snapshot.name, local_id = photo.localIdentifier }
 end
 
 function DevelopActions.deleteSnapshot(params)
     ActionUtils.requireConfirm(params, "Deleting a snapshot")
     local photo = ActionUtils.resolveOne(params)
     local snapshot = requireSnapshot(photo, params)
-    ActionUtils.write("MCP Delete Snapshot", function()
-        photo:deleteDevelopSnapshot(snapshot.id)
-    end)
-    for _, left in ipairs(snapshotsOf(photo)) do
-        if left.id == snapshot.id then
-            fail("Lightroom did not delete snapshot " .. tostring(snapshot.name) .. ".")
+    local function isGone()
+        for _, left in ipairs(snapshotsOf(photo)) do
+            if left.id == snapshot.id then
+                return false
+            end
         end
+        return true
+    end
+    local result = DevelopSession.forEach("delete_snapshot", { photo }, SESSION_BUDGET_SECONDS, function()
+        ActionUtils.write("MCP Delete Snapshot", function()
+            photo:deleteDevelopSnapshot(snapshot.id)
+        end)
+        waitFor(isGone, READ_BACK_SECONDS)
+        return { status = "applied" }
+    end)
+    if result.failed > 0 then
+        fail(result.results[1].reason)
+    end
+    if not isGone() then
+        fail("Lightroom did not delete snapshot " .. tostring(snapshot.name) .. ".")
     end
     return { deleted = true, snapshot_id = snapshot.id, snapshot_name = snapshot.name, local_id = photo.localIdentifier }
 end

@@ -321,6 +321,7 @@ Optional environment variables:
 - Lightroom writes happen through the Lightroom SDK, not direct `.lrcat` mutation
 - The bridge is localhost-only, and the plugin refuses requests without its session token
 - This project is intentionally local-first and currently macOS-only
+- MIDI2LR can show a `Limits.lua ... 'lr_value' (a nil value)` alert when a photo opens in Develop. The alert comes from MIDI2LR, which reads the crop before Lightroom has loaded it. Close it, or disable MIDI2LR while an assistant works on many photos
 - Snapshot-first is the recommended non-destructive edit pattern, but it is documentation guidance rather than a forced wrapper mode
 
 ## Testing

@@ -194,6 +194,22 @@ function DevelopSession.assertActive(photo)
     end
 end
 
+-- Leaves Develop while body() runs. Lightroom gives no fresh preview of a photo
+-- that is open there.
+function DevelopSession.outsideDevelop(toolName, body)
+    return DevelopSession.run(toolName, function()
+        DevelopSession.flush()
+        LrApplicationView.switchToModule("library")
+        waitFor(function() return not inDevelop() end, SELECT_TIMEOUT_SECONDS)
+        LrTasks.sleep(PHOTO_SETTLE_SECONDS)
+        return body()
+    end)
+end
+
+function DevelopSession.isOpen(photo)
+    return inDevelop() and ActionUtils.getCatalog():getTargetPhoto() == photo
+end
+
 -- Shows the photo in Develop and leaves it there. Mask work needs this: the
 -- selected mask is lost as soon as the view changes.
 function DevelopSession.open(photo, state)
@@ -202,7 +218,12 @@ function DevelopSession.open(photo, state)
         DevelopSession.flush()
         return
     end
+    -- The photo is selected first, so Develop opens one photo and not two. Other
+    -- plugins, MIDI2LR for one, fail when they read a photo that is still loading.
     if not inDevelop() then
+        if catalog:getTargetPhoto() ~= photo then
+            DevelopSession.activate(photo, state or {})
+        end
         LrApplicationView.switchToModule("develop")
         if not waitFor(inDevelop, SELECT_TIMEOUT_SECONDS) then
             ActionUtils.fail("Lightroom did not open the Develop module.")

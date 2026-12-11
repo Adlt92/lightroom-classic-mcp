@@ -117,6 +117,58 @@ def test_temperature_switches_the_balance_to_custom(lr: LuaPlugin) -> None:
     assert lr.get("world.photos[1].settings.Tint") == 18
 
 
+def test_balance_of_a_jpeg_uses_its_own_keys(lr: LuaPlugin) -> None:
+    lr.run('world.addPhoto(4, { format = "JPG" })')
+    result = lr.call("develop.apply_settings", {"settings": {"Temperature": 20}, "local_ids": [4]})
+    assert result["not_applied"] == []
+    assert lr.get("world.photos[4].settings.IncrementalTemperature") == 20
+    assert lr.get("world.photos[4].settings.Temperature") is None
+    kelvin = lr.call("develop.apply_settings", {"settings": {"Temperature": 5000}, "local_ids": [1, 4]})
+    assert kelvin["updated_ids"] == [1]
+    assert "not a raw file" in kelvin["failures"][0]["error"]
+
+
+def test_black_and_white_changes_the_profile_of_a_raw(lr: LuaPlugin) -> None:
+    lr.run('world.addPhoto(4, { format = "JPG" })')
+    look = "world.photos[1].settings.Look.Name"
+    lr.call("develop.apply_settings", {"settings": {"ConvertToGrayscale": True}, "local_ids": [1, 4]})
+    assert lr.get(look) == "Adobe Monochrome"
+    assert lr.get("world.photos[4].settings.Look") is None
+    lr.call("develop.apply_settings", {"settings": {"ConvertToGrayscale": False}, "local_ids": [1]})
+    assert lr.get(look) == "Adobe Color"
+
+
+def test_copy_from_raw_to_jpeg_leaves_profile_and_balance(lr: LuaPlugin) -> None:
+    lr.run('world.addPhoto(4, { format = "JPG" }); local s = world.photos[1].settings; s.WhiteBalance = "Custom"; s.Glow = 5')
+    lr.call("develop.copy_settings", {"source_id": 1, "local_ids": [4]})
+    assert lr.get("world.photos[4].settings.Glow") == 5
+    assert lr.get("world.photos[4].settings.IncrementalTemperature") == 0
+    assert lr.get("world.photos[4].settings.WhiteBalance") == "As Shot"
+
+
+def test_photo_open_in_develop_still_gets_a_preview(lr: LuaPlugin) -> None:
+    lr.select(1)
+    lr.run('world.module = "develop"')
+    assert "data" in lr.call("catalog.get_previews", {"local_ids": [1]})["previews"][0]
+    assert lr.get("world.module") == "develop"
+
+
+def test_new_mask_starts_clean_and_is_selected_by_id(lr: LuaPlugin) -> None:
+    lr.select(1)
+    made = lr.call("masks.create_ai_mask", {"mask_type": "subject"})
+    assert made["cleared_sliders"] == {"local_Highlights": -63}
+    assert lr.get("world.values.local_Highlights") == 0
+    lr.run("world.selectedMask = nil; world.tool = nil")
+    assert lr.call("masks.select_mask", {"mask_id": made["mask"]["mask_id"]})["selected"]
+
+
+def test_a_photo_without_label_says_none(lr: LuaPlugin) -> None:
+    lr.run('world.photos[1].raw.colorNameForLabel = "gray"; world.photos[1].raw.dateTimeOriginalISO8601 = "2026-02-08T11:44:29"')
+    photo = lr.call("metadata.get_fields", {"local_ids": [1]})["photo"]
+    assert (photo["label"], photo["capture_time"]) == ("none", "2026-02-08T11:44:29")
+    assert lr.call("metadata.set_label", {"label": "none", "local_ids": [1]})["updated"] == 1
+
+
 def test_one_locked_photo_does_not_hide_the_others(lr: LuaPlugin) -> None:
     lr.run("world.photos[2].locked = true")
     result = lr.call("develop.apply_settings", {"settings": {"Glow": 20}, "local_ids": [1, 2]})
@@ -158,7 +210,8 @@ def test_auto_tone_runs_on_each_photo_and_restores_the_view(lr: LuaPlugin) -> No
 
 def test_destructive_commands_need_confirmation(lr: LuaPlugin) -> None:
     lr.select(1)
-    lr.run('world.photos[1].snapshots = {{snapshotID="S1", snapshotName="a"}}; world.addCollection(7, "Album")')
+    lr.run('world.photos[1].snapshots = {{snapshotID="S1", name="a"}}; world.addCollection(7, "Album")')
+    lr.run("world.photos[1].settings.Exposure2012 = 2")
     for command, params in (
         ("develop.reset_current_photo", {}),
         ("develop.delete_snapshot", {"snapshot_id": "S1"}),
@@ -168,7 +221,10 @@ def test_destructive_commands_need_confirmation(lr: LuaPlugin) -> None:
         assert "confirm=true" in lr.error(command, params)
     assert lr.get("world.photos[1].wasReset") is None
     assert lr.get("world.collections[7].deleted") is None
+    # The first reset is lost, as in Lightroom, and tried again.
     assert lr.call("develop.reset_current_photo", {"confirm": True})["reset"]
+    assert lr.get("world.photos[1].settings.Exposure2012") == 0
+    assert lr.call("develop.reset_current_photo", {"confirm": True})["reset"] is False
     assert lr.call("develop.delete_snapshot", {"snapshot_id": "S1", "confirm": True})["deleted"]
     assert lr.call("catalog.delete_collection", {"collection_id": 7, "confirm": True})["deleted"]
 
@@ -388,11 +444,18 @@ def test_lightroom_preset_amount(lr: LuaPlugin) -> None:
 
 def test_snapshots(lr: LuaPlugin) -> None:
     lr.select(1)
-    made = lr.call("develop.create_snapshot", {"name": "avant"})
+    made = lr.call("develop.create_snapshot", {"name": "avant", "local_ids": [1, 2]})
+    assert (made["created"], [item["local_id"] for item in made["snapshots"]]) == (2, [1, 2])
+    snapshot = {"snapshot_id": made["snapshots"][0]["snapshot_id"]}
     assert lr.call("develop.list_snapshots")["snapshots"] == [
-        {"id": made["snapshot_id"], "name": "avant"}
+        {"id": snapshot["snapshot_id"], "name": "avant"}
     ]
-    assert lr.call("develop.apply_snapshot", {"snapshot_id": made["snapshot_id"]})["applied"]
+    lr.call("develop.apply_settings", {"settings": {"Exposure": 2}})
+    assert lr.call("develop.apply_snapshot", snapshot)["applied"]
+    assert lr.get("world.photos[1].settings.Exposure2012") == 0
+    assert lr.get("world.module") == "library"
+    again = lr.call("develop.apply_snapshot", snapshot)
+    assert again["applied"] is False and "already" in again["note"]
     assert "no snapshot" in lr.error("develop.apply_snapshot", {"snapshot_id": "S9"})
 
 
@@ -405,6 +468,7 @@ def test_browsing(lr: LuaPlugin) -> None:
     assert lr.call("catalog.get_folder_photos", {"path": "/photos"})["total"] == 3
     assert "not in the catalog" in lr.error("catalog.get_folder_photos", {"path": "/nope"})
     made = lr.call("catalog.create_collection", {"name": "Concerts"})["collection"]
+    assert lr.call("catalog.create_collection", {"name": "Concerts"})["created"] is False
     lr.call("catalog.add_to_collection", {"collection_id": made["local_id"], "local_ids": [1, 2]})
     lr.call("catalog.remove_from_collection", {"collection_id": made["local_id"], "local_ids": [1]})
     photos = lr.call("catalog.get_collection_photos", {"collection_id": made["local_id"]})["photos"]

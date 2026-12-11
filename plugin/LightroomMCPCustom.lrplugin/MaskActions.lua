@@ -24,6 +24,9 @@ local LOCAL_PARAMS = {
     "local_LuminanceNoise", "local_Moire", "local_Defringe", "local_Grain", "local_RefineSaturation",
 }
 
+-- The only local slider that does not rest at 0.
+local LOCAL_DEFAULTS = { local_RefineSaturation = 100 }
+
 local TOOLS = {
     loupe = true, crop = true, dust = true, redeye = true, masking = true, upright = true,
     point_color = true, local_point_color = true, depth_refinement = true,
@@ -118,7 +121,8 @@ local function findMask(masks, id)
     return nil
 end
 
--- The mask named by mask_id, selected; or the one already selected.
+-- The mask named by mask_id, selected; or the one already selected, or the only
+-- one. Lightroom selects a mask only while the Masking panel is open.
 local function useMask(photo, params)
     local masks = readSettledMasks(photo)
     if #masks == 0 then
@@ -126,16 +130,19 @@ local function useMask(photo, params)
     end
     local id = params.mask_id
     if id == nil then
-        id = selectedMaskId()
+        id = selectedMaskId() or (#masks == 1 and masks[1].ID or nil)
         if id == nil then
             fail("No mask is selected. Pass a mask_id from list_masks.")
         end
-        return id
     end
     local mask = findMask(masks, id)
     if not mask then
         fail("Photo " .. photo.localIdentifier .. " has no mask " .. tostring(id) .. ". Use list_masks.")
     end
+    if selectedMaskId() == mask.ID then
+        return mask.ID
+    end
+    LrDevelopController.selectTool("masking")
     LrDevelopController.selectMask(mask.ID)
     if not waitFor(function() return selectedMaskId() == mask.ID end, WRITE_CONFIRM_SECONDS) then
         fail("Lightroom did not select mask " .. tostring(id) .. ".")
@@ -165,6 +172,25 @@ function MaskActions.selectTool(params)
     DevelopSession.open(photo)
     LrDevelopController.selectTool(tool)
     return { tool = tool, selected = true, local_id = photo.localIdentifier }
+end
+
+-- A new mask starts with the sliders of the mask made before it, even one made
+-- in another catalog. Returns what was cleared.
+local function clearInherited()
+    local cleared = {}
+    for _, name in ipairs(LOCAL_PARAMS) do
+        local resting = LOCAL_DEFAULTS[name] or 0
+        local ok, value = LrTasks.pcall(LrDevelopController.getValue, name)
+        if ok and type(value) == "number" and value ~= resting then
+            cleared[name] = value
+            LrDevelopController.setValue(name, resting)
+        end
+    end
+    if next(cleared) ~= nil then
+        DevelopSession.flush()
+        return cleared
+    end
+    return nil
 end
 
 function MaskActions.createAIMask(params)
@@ -224,8 +250,13 @@ function MaskActions.createAIMask(params)
         fail("Lightroom found no " .. name .. " in photo " .. photo.localIdentifier
             .. ". If it shows an alert, close it before the next command.")
     end
+    local cleared
+    if operation == "new" and selectedMaskId() == made.ID then
+        cleared = clearInherited()
+    end
     return {
         created = true,
+        cleared_sliders = cleared,
         mask_type = name,
         operation = operation,
         local_id = photo.localIdentifier,

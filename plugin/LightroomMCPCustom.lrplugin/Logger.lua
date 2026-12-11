@@ -17,8 +17,13 @@ local function writeLine(level, message)
     end
 end
 
+-- Turn on to trace every message. Off, the log only grows when something happens.
+local DEBUG = false
+
 function Logger.debug(message)
-    writeLine("DEBUG", message)
+    if DEBUG then
+        writeLine("DEBUG", message)
+    end
 end
 
 function Logger.info(message)

@@ -210,10 +210,18 @@ async def apply_develop_preset(
     return {**response, "preset": name}
 
 
+_OPERATION_KEYS = frozenset(
+    "preset overrides parameter value settings group values local_ids history_name".split()
+)
+
+
 def resolve_batch_operation(operation: Any) -> dict[str, Any]:
     """Return the settings of one batch operation."""
     if not isinstance(operation, dict):
         raise ValueError("operation must be an object")
+    unknown = set(operation) - _OPERATION_KEYS
+    if unknown:
+        raise ValueError(f"unknown key in operation: {', '.join(sorted(map(str, unknown)))}")
     if "preset" in operation:
         return merge_preset_overrides(str(operation["preset"]), operation.get("overrides"))[1]
     if "parameter" in operation:
@@ -319,8 +327,8 @@ async def apply_lightroom_preset(
 
 @tool("develop", write=True)
 async def create_snapshot(name: str, local_ids: list[int] | None = None) -> dict[str, Any]:
-    """Save the current edits of the active photo (or first of local_ids) under a name."""
-    return await call_on("develop.create_snapshot", local_ids, {"name": text(name, "name")})
+    """Save the current edits of each photo under a name."""
+    return await call_on("develop.create_snapshot", local_ids, {"name": text(name, "name")}, 60.0)
 
 
 @tool("develop")
@@ -333,7 +341,10 @@ async def list_snapshots(local_ids: list[int] | None = None) -> dict[str, Any]:
 async def apply_snapshot(snapshot_id: str, local_ids: list[int] | None = None) -> dict[str, Any]:
     """Return a photo to one of its snapshots."""
     return await call_on(
-        "develop.apply_snapshot", local_ids, {"snapshot_id": text(snapshot_id, "snapshot_id")}
+        "develop.apply_snapshot",
+        local_ids,
+        {"snapshot_id": text(snapshot_id, "snapshot_id")},
+        LONG_TIMEOUT_S,
     )
 
 
@@ -346,4 +357,5 @@ async def delete_snapshot(
         "develop.delete_snapshot",
         local_ids,
         {"snapshot_id": text(snapshot_id, "snapshot_id"), "confirm": confirm},
+        LONG_TIMEOUT_S,
     )

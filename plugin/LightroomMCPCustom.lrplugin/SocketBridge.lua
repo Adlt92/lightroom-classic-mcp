@@ -54,7 +54,7 @@ local function writePortFileIfReady()
             file:write(payload)
             file:write("\n")
             file:close()
-            Logger.info("Wrote port file " .. PORT_FILE)
+            Logger.debug("Wrote port file " .. PORT_FILE)
         else
             Logger.error("Failed to write port file " .. PORT_FILE)
         end
@@ -311,7 +311,7 @@ function SocketBridge.start()
 
                 onConnecting = function(_, port)
                     state.senderPort = port
-                    Logger.info("Sender socket listening on port " .. tostring(port))
+                    Logger.debug("Sender socket listening on port " .. tostring(port))
                     writePortFileIfReady()
                 end,
 
@@ -358,7 +358,7 @@ function SocketBridge.start()
 
                 onConnecting = function(_, port)
                     state.receiverPort = port
-                    Logger.info("Receiver socket listening on port " .. tostring(port))
+                    Logger.debug("Receiver socket listening on port " .. tostring(port))
                     writePortFileIfReady()
                 end,
 

@@ -51,7 +51,7 @@ class ValidatorTests(unittest.TestCase):
         curve = [0, 0, 255, 255]
         result = validate_develop_settings({"ToneCurvePV2012": curve}, strict=True)
         self.assertEqual(result.sanitized["ToneCurvePV2012"], curve)
-        self.assertTrue(result.warnings)
+        self.assertEqual(result.warnings, [])
 
 
 if __name__ == "__main__":

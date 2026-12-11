@@ -100,9 +100,6 @@ def validate_develop_settings(
 
         if key in PASSTHROUGH_PARAMS:
             sanitized[key] = raw_value
-            warnings.append(
-                f"passing through known non-scalar parameter '{key}' without scalar validation"
-            )
             continue
 
         low, high = PARAM_RANGES[key]

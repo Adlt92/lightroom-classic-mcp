@@ -436,6 +436,9 @@ def read_setting(settings: dict[str, Any], parameter: str) -> Any:
         modern = float(settings.get("ProcessVersion", 15)) >= 6
     except (TypeError, ValueError):
         modern = True
+    relative = {"Temperature": "IncrementalTemperature", "Tint": "IncrementalTint"}.get(parameter)
+    if relative in settings:
+        return settings[relative]  # JPEG, TIFF and PNG
     stored = _STORED_KEYS.get(parameter)
     if stored and (modern or not stored.endswith("2012")) and stored in settings:
         return settings[stored]

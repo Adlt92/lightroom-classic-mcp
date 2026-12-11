@@ -7,9 +7,10 @@ local WRITE_TIMEOUT_SECONDS = 20
 
 local RAW_SUMMARY_KEYS = {
     "path", "uuid", "rating", "colorNameForLabel", "pickStatus", "fileFormat", "isVirtualCopy",
+    "dateTimeOriginalISO8601",
 }
 local FORMATTED_SUMMARY_KEYS = {
-    "fileName", "dateTimeOriginal", "focalLength", "aperture", "shutterSpeed",
+    "fileName", "focalLength", "aperture", "shutterSpeed",
     "isoSpeedRating", "cameraModel", "lens", "dimensions", "copyName",
 }
 
@@ -193,6 +194,11 @@ function ActionUtils.idsOf(photos)
     return ids
 end
 
+-- Lightroom calls a photo without a color label "gray".
+function ActionUtils.labelOf(colorName)
+    return (colorName == nil or colorName == "" or colorName == "gray") and "none" or colorName
+end
+
 local function summaryFrom(photo, raw, formatted)
     return {
         local_id = photo.localIdentifier,
@@ -200,9 +206,9 @@ local function summaryFrom(photo, raw, formatted)
         file_name = formatted.fileName,
         file_format = raw.fileFormat,
         rating = raw.rating or 0,
-        label = raw.colorNameForLabel,
+        label = ActionUtils.labelOf(raw.colorNameForLabel),
         pick_status = raw.pickStatus,
-        capture_time = formatted.dateTimeOriginal,
+        capture_time = raw.dateTimeOriginalISO8601,
         focal_length = formatted.focalLength,
         aperture = formatted.aperture,
         shutter_speed = formatted.shutterSpeed,

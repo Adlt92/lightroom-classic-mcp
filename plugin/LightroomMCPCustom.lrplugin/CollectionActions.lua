@@ -82,6 +82,15 @@ function CollectionActions.getPhotos(params)
     return page
 end
 
+local function named(siblings, name)
+    for _, sibling in ipairs(siblings or {}) do
+        if sibling:getName() == name then
+            return true
+        end
+    end
+    return false
+end
+
 -- A new collection only becomes readable once the write gate has closed.
 local function create(actionName, make)
     local collection
@@ -97,19 +106,21 @@ end
 function CollectionActions.createCollection(params)
     local name = ActionUtils.requireString(params, "name")
     local parent = parentOf(params)
+    local existed = named((parent or ActionUtils.getCatalog()):getChildCollections(), name)
     local collection = create("MCP Create Collection", function(catalog)
         return catalog:createCollection(name, parent, true)
     end)
-    return { created = true, collection = describe(collection) }
+    return { created = not existed, collection = describe(collection) }
 end
 
 function CollectionActions.createSet(params)
     local name = ActionUtils.requireString(params, "name")
     local parent = parentOf(params)
+    local existed = named((parent or ActionUtils.getCatalog()):getChildCollectionSets(), name)
     local set = create("MCP Create Collection Set", function(catalog)
         return catalog:createCollectionSet(name, parent, true)
     end)
-    return { created = true, collection_set = { local_id = set.localIdentifier, name = set:getName() } }
+    return { created = not existed, collection_set = { local_id = set.localIdentifier, name = set:getName() } }
 end
 
 function CollectionActions.createSmart(params)

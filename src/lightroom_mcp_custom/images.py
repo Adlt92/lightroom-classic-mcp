@@ -34,6 +34,19 @@ class PhotoStats:
         }
 
 
+def fit(jpeg: bytes, edge: int) -> bytes:
+    """Scale a JPEG down so its long edge is at most edge pixels."""
+    with Image.open(io.BytesIO(jpeg)) as image:
+        if max(image.size) <= edge:
+            return jpeg
+        image.draft("RGB", (edge, edge))
+        scaled = image.convert("RGB")
+        scaled.thumbnail((edge, edge), Image.Resampling.LANCZOS)
+        out = io.BytesIO()
+        scaled.save(out, "JPEG", quality=88, icc_profile=image.info.get("icc_profile"))
+    return out.getvalue()
+
+
 def _fingerprint(gray: Image.Image) -> int:
     """Hash which neighbours are brighter, so similar photos get close values."""
     small = gray.resize((9, 8), Image.Resampling.LANCZOS).tobytes()

@@ -108,6 +108,13 @@ end
 
 -- ── Reflections ───────────────────────────────────────────────────
 
+-- Reflections and people belong to the Remove tool, and only answer while it is open.
+local REMOVE_TOOL = "dust"
+local function openRemoveTool()
+    LrDevelopController.selectTool(REMOVE_TOOL)
+    LrTasks.sleep(0.5)
+end
+
 local QUALITIES = { preview = true, standard = true, best = true }
 
 function EnhanceActions.setReflectionRemoval(params)
@@ -124,6 +131,7 @@ function EnhanceActions.setReflectionRemoval(params)
 
     local photo = ActionUtils.resolveOne(params)
     local result = DevelopSession.forEach("reflection_removal", { photo }, BUDGET_SECONDS, function()
+        openRemoveTool()
         local function state()
             local ok, current = LrTasks.pcall(LrDevelopController.getReflectionRemovalPanelState)
             return ok and type(current) == "table" and current or {}
@@ -134,7 +142,7 @@ function EnhanceActions.setReflectionRemoval(params)
         end
         local active = state().dereflectState == true
         if active ~= enabled then
-            LrDevelopController.toggleReflectionRemoval(enabled and amount or nil, enabled and params.quality or nil)
+            LrDevelopController.toggleReflectionRemoval(enabled and amount or nil, enabled and (params.quality or "standard") or nil)
         elseif enabled then
             if amount then
                 LrDevelopController.changeReflectionRemovalAmount(amount)
@@ -173,6 +181,7 @@ function EnhanceActions.removePeople(params)
     end
     local photo = ActionUtils.resolveOne(params)
     local result = DevelopSession.forEach("remove_people", { photo }, BUDGET_SECONDS, function()
+        openRemoveTool()
         local before = filterState(photo)
         LrDevelopController.detectDistractingPeople()
         waitFor(function()

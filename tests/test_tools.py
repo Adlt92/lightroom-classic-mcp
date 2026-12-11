@@ -20,7 +20,7 @@ from lightroom_mcp_custom import images, runtime
 from lightroom_mcp_custom.bridge import BridgeCommandError
 from lightroom_mcp_custom.develop_params import LOCAL_PARAMS
 from lightroom_mcp_custom.server import mcp
-from lightroom_mcp_custom.tools import core
+from lightroom_mcp_custom.tools import core, develop
 from lightroom_mcp_custom.validators import validate_develop_settings, validate_tone_curve
 
 SOURCES = Path(runtime.__file__).parent
@@ -154,7 +154,8 @@ async def test_previews_are_images(lr: LuaPlugin, monkeypatch: pytest.MonkeyPatc
     monkeypatch.setattr(core, "call_on", previews)
     content = await mcp.call_tool("get_photo_previews", {"local_ids": [1, 2, 3]})
     assert [item.type for item in content] == ["text", "image", "text", "text"]
-    assert base64.b64decode(content[1].data) == jpeg
+    with Image.open(io.BytesIO(base64.b64decode(content[1].data))) as image:
+        assert max(image.size) == 512
     assert "offline" in content[2].text and "[3]" in content[3].text
 
 
@@ -206,3 +207,15 @@ def test_read_only_mode_and_toolsets() -> None:
     masks = tool_names(LIGHTROOM_MCP_TOOLSETS="masks")
     assert {"list_masks", "get_selected_photos"} <= masks < everything
     assert "set_rating" not in masks
+
+
+async def test_misspelled_argument_is_refused() -> None:
+    with pytest.raises(Exception, match="local_id"):
+        await mcp.call_tool("set_rating", {"rating": 3, "local_id": [1]})
+    for tool in await mcp.list_tools():
+        assert tool.inputSchema["additionalProperties"] is False, tool.name
+
+
+async def test_misspelled_batch_key_is_refused() -> None:
+    with pytest.raises(ValueError, match="photo_ids"):
+        develop.resolve_batch_operation({"settings": {"Glow": 1}, "photo_ids": [1]})

@@ -96,7 +96,7 @@ function MetadataActions.setLabel(params)
     if COLORS[color] then
         result = writeAndCheck(params,
             function(photo) photo:setRawMetadata("colorNameForLabel", color) end,
-            function(photo) return (photo:getRawMetadata("colorNameForLabel") or "none") == color end)
+            function(photo) return ActionUtils.labelOf(photo:getRawMetadata("colorNameForLabel")) == color end)
     else
         -- A label text from the user's own label set.
         result = writeAndCheck(params,

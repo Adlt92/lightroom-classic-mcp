@@ -198,11 +198,14 @@ async def get_photo_previews(
         {"all_selected": all_selected, "size": size},
         PREVIEW_TIMEOUT_S,
     )
+    several = all_selected or len(local_ids or []) > 1
+    edge = max(64, min(2048, size or (512 if several else 1024)))
     out: list[Any] = []
     for preview in response["previews"]:
         title = f"local_id {preview['local_id']} - {preview.get('file_name')}"
         if "data" in preview:
-            out += [title, Image(data=base64.b64decode(preview["data"]), format="jpeg")]
+            jpeg = images.fit(base64.b64decode(preview["data"]), edge)
+            out += [title, Image(data=jpeg, format="jpeg")]
         else:
             out.append(f"{title}: no preview ({preview.get('error')})")
     for name in ("remaining_ids", "missing_ids"):

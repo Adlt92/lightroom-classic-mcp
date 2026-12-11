@@ -53,18 +53,26 @@ function Photo:getDevelopSnapshots() return copy(self.snapshots) end
 function Photo:createDevelopSnapshot(name)
     self:requireGate()
     local id = "S" .. (#self.snapshots + 1)
-    table.insert(self.snapshots, { snapshotID = id, snapshotName = name })
-    return id
+    table.insert(self.snapshots, { snapshotID = id, name = name, settings = self:getDevelopSettings() })
+    return true
 end
-function Photo:applyDevelopSnapshot(id) self:requireGate(); self.appliedSnapshot = id end
+-- Outside Develop, Lightroom ignores both of these without an error.
+function Photo:applyDevelopSnapshot(id)
+    self:requireGate()
+    if world.module ~= "develop" then return end
+    for _, v in ipairs(self.snapshots) do if v.snapshotID == id then self.settings = copy(v.settings) end end
+end
 function Photo:deleteDevelopSnapshot(id)
     self:requireGate()
+    if world.module ~= "develop" then return end
     for i, v in ipairs(self.snapshots) do
         if v.snapshotID == id then table.remove(self.snapshots, i) return end
     end
 end
 function Photo:requestJpegThumbnail(w, _, callback)
-    if self.noPreview then callback(nil, "offline") else callback("JPEG" .. w) end
+    if world.module == "develop" and world.active == self then
+        callback(nil, "error loading thumb")
+    elseif self.noPreview then callback(nil, "offline") else callback("JPEG" .. w) end
     return {}
 end
 
@@ -84,6 +92,14 @@ function world.addPhoto(id, options)
             ToneCurvePV2012 = { 0, 0, 255, 255 }, SplitToningShadowHue = 0,
         },
     }, Photo)
+    if photo.raw.fileFormat == "JPG" then
+        -- Not a raw file: a relative balance, and no profile.
+        photo.settings.Temperature, photo.settings.Tint = nil, nil
+        photo.settings.IncrementalTemperature, photo.settings.IncrementalTint = 0, 0
+    else
+        photo.settings.Look = { Name = "Adobe Color", UUID = "C", Parameters = { ConvertToGrayscale = false } }
+    end
+    photo.settings.ConvertToGrayscale = false
     table.insert(world.photos, photo)
     return photo
 end
@@ -220,18 +236,28 @@ local function inDevelop() assert(world.module == "develop", "not in Develop") e
 function controller.getRange(name) if name == "Exposure" then return -5, 5 end return nil end
 function controller.setAutoTone() inDevelop(); world.active.settings.Exposure2012 = 0.7 end
 function controller.setAutoWhiteBalance() inDevelop(); world.active.settings.WhiteBalance = "Auto" end
-function controller.resetAllDevelopAdjustments() inDevelop(); world.active.wasReset = true end
+function controller.resetAllDevelopAdjustments() 
+    inDevelop()
+    -- Lightroom drops a reset sent while the photo is still opening.
+    world.resets = (world.resets or 0) + 1
+    if world.resets == 1 then return end
+    world.active.wasReset = true
+    world.active.settings.Exposure2012 = 0
+end
 function controller.stopTracking() end
 function controller.selectTool(name) world.tool = name end
 function controller.getAllMasks() inDevelop(); return copy(world.masks) end
 function controller.getSelectedMask() return world.selectedMask end
-function controller.selectMask(id) assert(type(id) == "string", "mask id must be a string"); world.selectedMask = id end
+function controller.selectMask(id) assert(type(id) == "string", "mask id must be a string"); if world.tool == "masking" then world.selectedMask = id end end
 function controller.createNewMask(kind, subtype)
     inDevelop()
     if kind == "rangeMask" or world.nothingFound then return end
     local id = "M" .. (#world.masks + 1)
     table.insert(world.masks, { ID = id, Name = "Mask", Tools = { { ID = "T1", Type = kind, Subtype = subtype, Inverted = false } } })
     world.selectedMask = id
+    -- Sliders left over from the mask made before.
+    world.values.local_Highlights = -63
+    world.values.local_RefineSaturation = 100
 end
 function controller.addToCurrentMask(kind, subtype)
     for _, m in ipairs(world.masks) do
