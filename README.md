@@ -9,6 +9,10 @@ so Codex, Claude, and other MCP clients can operate Lightroom through
 Lightroom itself. The goal is simple: expose serious editing and catalog
 workflows without touching the catalog database directly.
 
+This is an independent fork of
+[4xiomdev/lightroom-classic-mcp](https://github.com/4xiomdev/lightroom-classic-mcp),
+version 0.5.0. See [What This Fork Changes](#what-this-fork-changes).
+
 This project is not affiliated with or endorsed by Adobe.
 
 ## Install In 2 Minutes
@@ -16,7 +20,7 @@ This project is not affiliated with or endorsed by Adobe.
 If you want to use this with Codex or Claude, start here:
 
 ```bash
-git clone https://github.com/4xiomdev/lightroom-classic-mcp.git
+git clone <url-of-this-fork> lightroom-classic-mcp
 cd lightroom-classic-mcp
 ./scripts/install_for_ai.sh --client both
 ```
@@ -31,13 +35,7 @@ That one command:
 By default, the registered MCP command expects Lightroom to already be open.
 That avoids surprising app launches when Codex or Claude probes the server.
 
-Homebrew install:
-
-```bash
-brew tap 4xiomdev/tap
-brew install lightroom-classic-mcp
-lightroom-classic-mcp-install --client both
-```
+The upstream Homebrew formula installs version 0.4.0, not this fork.
 
 If you prefer the old behavior where the MCP command opens Lightroom for you,
 use `--auto-launch` during install.
@@ -118,49 +116,66 @@ Lightroom Classic:
 - automate repetitive editing workflows
 - stay local, deterministic, and compatible with real Lightroom usage
 
-## Inspection-First Workflow
+## Look, Edit, Look Again
 
-The preferred workflow is:
+1. `get_photo_previews` shows a photo as Lightroom renders it, edits included. It works for RAW files.
+2. `get_develop_settings` gives the current sliders.
+3. `create_snapshot` gives you a way back.
+4. `apply_develop_settings` changes several sliders at once and says which ones Lightroom kept.
+5. `get_photo_previews` again, to judge the result.
 
-1. ask Lightroom for the active photo or current selection
-2. use the returned absolute file path to inspect the original image directly
-3. decide your edit
-4. apply Lightroom changes through MCP
-5. export only if you need a rendered before/after or final output
+`get_active_photo_file` and `get_selected_photo_files` still give the path of the original file.
 
-New inspection tools:
+## Tools
 
-- `get_active_photo_file`
-- `get_selected_photo_files`
+85 tools in six sets. Choose some with `LIGHTROOM_MCP_TOOLSETS`.
 
-These are read-only MCP tools that return Lightroom metadata plus a normalized
-inspection payload:
+| Set | What it does |
+| --- | --- |
+| `core` (always on) | Previews, search, folders, selection, photo measurements, culling suggestions, undo |
+| `develop` | Every develop setting, tone curves, presets, snapshots, copying a look, Auto, reset |
+| `metadata` | Stars, flags, labels, keywords, text fields, GPS, rotation |
+| `organize` | Collections, smart collections, virtual copies, import, export |
+| `masks` | Subject, sky and background masks, their sliders, invert, delete |
+| `ai` | Denoise, Raw Details, Super Resolution, reflections, passers-by, lens blur, point color |
 
-- absolute file path
-- local ID
-- filename
-- dimensions when available
-- file existence / readability / inspectability flags
-- basic file metadata like suffix, MIME type, and size when readable
+Glow, Projection and HDR, new in recent versions, are ordinary develop settings.
+
+### What A Plugin Cannot Do
+
+Lightroom gives plugins no way to do these, so there is no tool for them:
+
+- create people, object, landscape, brush or gradient masks
+- pick the range of a color, luminance or depth mask: the tool opens, then you click in the photo
+- merge photos into HDR or panorama, or read the names of people
+- use Lightroom's own Assisted Culling: `suggest_culling` is this project's own, simpler version
+
+## What This Fork Changes
+
+- **Starts every time.** It works with the current `mcp` package, connects when Lightroom opens later, and two Claude sessions can take turns.
+- **Never edits the wrong photos.** Nothing selected means nothing changed. A write by ID is refused when another catalog was opened since the IDs were read.
+- **Tells the truth.** Settings are read back after each write. Lightroom silently ignores some names, such as the old `Exposure` key that 0.4.0 used for recent photos.
+- **Protects originals.** Exports never replace files by default, and the folder of the originals is refused.
+- **Asks first.** Deleting or resetting needs `confirm=true`. Removing people needs a second agreement, because it can use Adobe generative credits.
 
 ## Example Agent Prompts
 
 Inspect the active image before editing:
 
 ```text
-Use get_active_photo_file, inspect the image at the returned path, then tell me what edit you would make before changing anything in Lightroom.
+Show me the active photo, then tell me what edit you would make before changing anything in Lightroom.
 ```
 
 Snapshot first, then make a targeted edit:
 
 ```text
-Use get_active_photo_file to inspect the active image, create a Lightroom snapshot, then lift the subject slightly without blowing out highlights.
+Look at the active photo, create a snapshot, then lift the subject slightly without blowing out highlights. Show me the result.
 ```
 
-Use export only for verification:
+Sort a concert:
 
 ```text
-Inspect the active image from its original file path, make the edit in Lightroom, then export a verification JPEG so we can compare before and after.
+Find the bursts in the selected photos and show me the best of each. Do not flag anything before I agree.
 ```
 
 Restore if needed:
@@ -183,16 +198,18 @@ If the edit is not an improvement, restore the most recent Lightroom snapshot in
 2. a localhost socket bridge implemented inside Lightroom
 3. a Python MCP server in `src/lightroom_mcp_custom/`
 
-When the plugin starts, it opens localhost sockets and writes bridge metadata
-to `/tmp/lightroom_mcp_custom_ports.json`. The managed server launcher waits
-for that handshake and then starts the MCP server over stdio.
+When the plugin starts, it opens two localhost sockets. It writes their ports and
+a token for this session to
+`~/Library/Application Support/Adobe/Lightroom/lightroom_mcp_custom_ports.json`.
+The server connects on the first tool call, and lets go after 15 seconds without
+one so that another session can use Lightroom.
 
 More detail: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 
 ## Requirements
 
 - macOS
-- Adobe Lightroom Classic installed locally
+- Adobe Lightroom Classic 13.3 or later. Denoise needs 15.3, Glow and Projection need 16.0.
 - Python `3.10+`
 - An MCP client that can launch a local command
 
@@ -203,7 +220,7 @@ More detail: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 - validation before Develop writes
 - a one-command managed startup path
 - a repo layout that keeps the Lightroom plugin and MCP server together
-- direct file-path inspection helpers for active and selected photos
+- previews and measurements of photos, edits included
 
 ## Repository Layout
 
@@ -212,7 +229,8 @@ More detail: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 - `scripts/install_plugin.sh` - installs the plugin bundle into Lightroom's plugin folders
 - `scripts/start_managed_server.sh` - recommended launcher for daily use
 - `scripts/run_server.sh` - starts the MCP server directly
-- `scripts/smoke_bridge.py` - verifies local bridge connectivity
+- `scripts/diagnose_bridge.py` - checks the link to Lightroom step by step
+- `scripts/smoke_bridge.py` - prints the plugin status and commands
 - `scripts/print_mcp_config.sh` - prints an MCP config snippet for the current checkout path
 - `scripts/package_release.sh` - builds source and plugin zip bundles in `dist/`
 
@@ -240,15 +258,13 @@ cd lightroom-classic-mcp
 ./scripts/install_for_ai.sh --client both
 ```
 
-3. If Lightroom does not already have the plugin loaded:
+3. Quit and reopen Lightroom Classic. The plugin loads by itself. If it does not, check
+   `Lightroom MCP Custom` in `File -> Plug-in Manager`.
 
-- Open `File -> Plug-in Manager`
-- Add or enable `~/Library/Application Support/Adobe/Lightroom/Modules/LightroomMCPCustom.lrdevplugin`
-
-4. Verify the bridge.
+4. Check the link.
 
 ```bash
-PYTHONPATH=src python3 scripts/smoke_bridge.py
+python3 scripts/diagnose_bridge.py
 ```
 
 5. Print the MCP config snippet for your actual checkout path.
@@ -273,12 +289,8 @@ path and launches the managed server:
 ./scripts/start_managed_server.sh
 ```
 
-That script:
-
-1. refreshes the plugin install
-2. checks for a live Lightroom bridge
-3. waits for the bridge port file
-4. launches the MCP server
+That script refreshes the plugin install, then starts the MCP server. A new
+version of the plugin only loads when Lightroom restarts.
 
 ## Why The Managed Launcher Matters
 
@@ -297,7 +309,9 @@ Optional environment variables:
 - `LIGHTROOM_SKIP_INSTALL=1` skips plugin reinstall
 - `LIGHTROOM_AUTO_LAUNCH=1` opens Lightroom automatically when the managed server starts
 - `LIGHTROOM_ROOT=/custom/path` overrides the default Lightroom support directory during install
-- `LIGHTROOM_WRITE_PREFS=0` skips the automatic Lightroom plugin-loader preference update
+- `LIGHTROOM_MCP_READ_ONLY=1` hides every tool that changes something, and blocks those commands
+- `LIGHTROOM_MCP_TOOLSETS=develop,masks` offers only these sets, plus `core`
+- `LIGHTROOM_MCP_PORT_FILE=/custom/path` overrides where the server looks for the plugin
 - `LIGHTROOM_VENV_DIR=/custom/venv/path` overrides the Python runtime location
 - `LIGHTROOM_BOOTSTRAP_PYTHON=python3.12` chooses the Python executable used for venv creation
 
@@ -305,13 +319,14 @@ Optional environment variables:
 
 - Python-side validation clamps or rejects invalid Develop settings before they reach Lightroom
 - Lightroom writes happen through the Lightroom SDK, not direct `.lrcat` mutation
-- The bridge is localhost-only
+- The bridge is localhost-only, and the plugin refuses requests without its session token
 - This project is intentionally local-first and currently macOS-only
 - Snapshot-first is the recommended non-destructive edit pattern, but it is documentation guidance rather than a forced wrapper mode
 
 ## Testing
 
-Unit tests run with plain `pytest`.
+Unit tests run with plain `pytest`. They run the real plugin code in Lua against a
+small fake Lightroom (`tests/fake_sdk.lua`).
 
 Live integration tests require a running Lightroom bridge and are opt-in:
 
@@ -337,8 +352,19 @@ That creates:
 
 Homebrew release notes and packaging guidance live in [docs/DISTRIBUTION.md](docs/DISTRIBUTION.md).
 
+## Limits
 
 - Lightroom Classic only
 - macOS only
 - requires the plugin bundle to be installed locally
 - live integration tests cannot run in generic CI because they need Lightroom
+
+## Credits
+
+- [4xiomdev](https://github.com/4xiomdev/lightroom-classic-mcp) wrote the original project.
+- alpaniagu proposed the large-reply fix, clearing a rating, copying develop settings
+  and setting GPS in upstream pull requests 5 to 8. This fork has its own version of each.
+- kailin5 proposed pinning `mcp` and reporting settings that were not applied in upstream
+  pull request 9.
+- [Automaat/lightroom-mcp](https://github.com/Automaat/lightroom-mcp) is the source of several
+  plugin parts. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

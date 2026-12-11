@@ -1,0 +1,336 @@
+-- A small Lightroom: one catalog, photos, a selection, masks. It copies the
+-- behaviours that caused bugs, such as ignoring unknown develop keys.
+local world = { clock = 1000, photos = {}, selection = {}, active = nil, module = "library", log = {}, gate = nil }
+
+local function copy(value)
+    if type(value) ~= "table" then return value end
+    local out = {}
+    for k, v in pairs(value) do out[k] = copy(v) end
+    return out
+end
+world.copy = copy
+
+local Photo = {}
+Photo.__index = Photo
+
+function Photo:requireGate() assert(world.gate, "write access required") end
+function Photo:getRawMetadata(key)
+    assert(key ~= "fileName", "Unknown key: fileName")
+    return self.raw[key]
+end
+function Photo:getFormattedMetadata(key)
+    assert(key ~= "altTextAccessibility", "Unknown key: " .. key)
+    return self.formatted[key]
+end
+function Photo:setRawMetadata(key, value)
+    self:requireGate()
+    if self.locked then error("photo is locked") end
+    if key == "rating" then assert(value == nil or (value >= 1 and value <= 5), "invalid rating") end
+    if world.rejected and world.rejected[key] then error("Unknown key: " .. key) end
+    self.raw[key] = value
+    self.formatted[key] = value
+end
+function Photo:getDevelopSettings() return copy(self.settings) end
+function Photo:applyDevelopSettings(settings, history)
+    self:requireGate()
+    if self.locked then error("photo is locked") end
+    self.history = history
+    for key, value in pairs(settings) do
+        -- Lightroom keeps what it knows and drops the rest without an error.
+        if self.settings[key] ~= nil then self.settings[key] = copy(value) end
+    end
+end
+function Photo:addKeyword(k) self:requireGate(); table.insert(self.raw.keywords, k) end
+function Photo:removeKeyword(k)
+    self:requireGate()
+    for i, v in ipairs(self.raw.keywords) do
+        if v == k then table.remove(self.raw.keywords, i) return end
+    end
+end
+function Photo:rotateLeft() self:requireGate(); self.rotation = (self.rotation or 0) - 90 end
+function Photo:rotateRight() self:requireGate(); self.rotation = (self.rotation or 0) + 90 end
+function Photo:getDevelopSnapshots() return copy(self.snapshots) end
+function Photo:createDevelopSnapshot(name)
+    self:requireGate()
+    local id = "S" .. (#self.snapshots + 1)
+    table.insert(self.snapshots, { snapshotID = id, snapshotName = name })
+    return id
+end
+function Photo:applyDevelopSnapshot(id) self:requireGate(); self.appliedSnapshot = id end
+function Photo:deleteDevelopSnapshot(id)
+    self:requireGate()
+    for i, v in ipairs(self.snapshots) do
+        if v.snapshotID == id then table.remove(self.snapshots, i) return end
+    end
+end
+function Photo:requestJpegThumbnail(w, _, callback)
+    if self.noPreview then callback(nil, "offline") else callback("JPEG" .. w) end
+    return {}
+end
+
+function world.addPhoto(id, options)
+    options = options or {}
+    local photo = setmetatable({
+        localIdentifier = id,
+        raw = { path = options.path or ("/photos/" .. id .. ".dng"), uuid = "U" .. id, fileFormat = options.format or "DNG",
+            keywords = {}, pickStatus = 0 },
+        formatted = { fileName = id .. ".dng" },
+        snapshots = {},
+        settings = {
+            ProcessVersion = options.process or "15.4", WhiteBalance = "As Shot", Temperature = 5200, Tint = 18,
+            Exposure = 0, Exposure2012 = 0, Contrast = 25, Contrast2012 = 0, Highlights2012 = 0,
+            Shadows = 5, Shadows2012 = 0, Whites2012 = 0, Blacks2012 = 0, Vibrance = 0, Saturation = 0,
+            LensProfileEnable = 0, AutoLateralCA = 0, CropLeft = 0, Glow = 0, ReshapeAmount = 0,
+            ToneCurvePV2012 = { 0, 0, 255, 255 }, SplitToningShadowHue = 0,
+        },
+    }, Photo)
+    table.insert(world.photos, photo)
+    return photo
+end
+
+function world.select(...)
+    world.selection = {}
+    for i = 1, select("#", ...) do table.insert(world.selection, (select(i, ...))) end
+    world.active = world.selection[1]
+end
+
+-- Keywords
+local Keyword = {}
+Keyword.__index = Keyword
+function Keyword:getName() return self.name end
+function Keyword:getParent() return self.parent end
+function Keyword:getChildren() return self.children end
+world.keywords = {}
+
+-- Collections
+local Collection = {}
+Collection.__index = Collection
+function Collection:getName() return self.name end
+function Collection:type() return self.isSet and "LrCollectionSet" or "LrCollection" end
+function Collection:isSmartCollection() return self.smart == true end
+function Collection:getPhotos() return self.photos end
+function Collection:getChildCollections() return {} end
+function Collection:getChildCollectionSets() return {} end
+function Collection:addPhotos(photos) for _, p in ipairs(photos) do table.insert(self.photos, p) end end
+function Collection:removePhotos(photos)
+    for _, p in ipairs(photos) do
+        for i, v in ipairs(self.photos) do if v == p then table.remove(self.photos, i) break end end
+    end
+end
+function Collection:delete() self.deleted = true end
+world.collections = {}
+function world.addCollection(id, name, options)
+    local c = setmetatable({ localIdentifier = id, name = name, photos = {} }, Collection)
+    for k, v in pairs(options or {}) do c[k] = v end
+    world.collections[id] = c
+    return c
+end
+
+local catalog = { kAllPhotos = "ALL", path = "/catalogs/2026.lrcat", sources = { "folder" } }
+world.catalog = catalog
+function catalog:getPath() return self.path end
+function catalog:getTargetPhoto() return world.active end
+function catalog:getTargetPhotos()
+    -- The trap: with no selection Lightroom returns the whole filmstrip.
+    return copy(nil) or (#world.selection > 0 and { unpack(world.selection) } or { unpack(world.photos) })
+end
+function catalog:getAllPhotos() return { unpack(world.photos) } end
+function catalog:getPhotoByLocalId(id)
+    for _, p in ipairs(world.photos) do if p.localIdentifier == id then return p end end
+    -- The other trap: an object for an ID that does not exist.
+    return setmetatable({ localIdentifier = id, raw = {}, formatted = {} }, Photo)
+end
+function catalog:batchGetRawMetadata(photos, keys)
+    local out = {}
+    for _, p in ipairs(photos) do out[p] = {}; for _, k in ipairs(keys) do out[p][k] = p.raw[k] end end
+    return out
+end
+function catalog:batchGetFormattedMetadata(photos, keys)
+    local out = {}
+    for _, p in ipairs(photos) do out[p] = {}; for _, k in ipairs(keys) do out[p][k] = p.formatted[k] end end
+    return out
+end
+function catalog:withWriteAccessDo(name, fn)
+    if world.busy then return "aborted" end
+    assert(not world.gate, "nested write gate")
+    world.gate = name
+    table.insert(world.log, name)
+    local ok, err = pcall(fn)
+    world.gate = nil
+    if not ok then error(err, 0) end
+    return "executed"
+end
+function catalog:setSelectedPhotos(active, photos) world.active = active; world.selection = { unpack(photos) } end
+function catalog:getActiveSources() return self.sources end
+function catalog:setActiveSources(s) self.sources = s end
+function catalog:getFolderByPath(path)
+    local inside = {}
+    for _, p in ipairs(world.photos) do
+        if p.raw.path:match("^(.*)/[^/]+$") == path then table.insert(inside, p) end
+    end
+    return #inside > 0 and { getPhotos = function() return inside end } or nil
+end
+function catalog:createVirtualCopies(name)
+    local made = {}
+    for _, source in ipairs(self:getTargetPhotos()) do
+        local copyPhoto = world.addPhoto(1000 + #world.photos, { path = source.raw.path })
+        copyPhoto.raw.isVirtualCopy = true
+        copyPhoto.copyName = name
+        table.insert(made, copyPhoto)
+    end
+    world.select(unpack(made))
+    return made
+end
+function catalog:createKeyword(name, _, _, parent, returnExisting)
+    assert(world.gate, "write access required")
+    local siblings = parent and parent.children or world.keywords
+    for _, k in ipairs(siblings) do if k.name == name then return returnExisting and k or false end end
+    local k = setmetatable({ name = name, parent = parent, children = {} }, Keyword)
+    table.insert(siblings, k)
+    return k
+end
+function catalog:getFolders()
+    local leaf = { getName = function() return "2026" end, getPath = function() return "/photos/2026" end,
+        getChildren = function() return {} end, getPhotos = function() return world.photos end }
+    return { { getName = function() return "photos" end, getPath = function() return "/photos" end,
+        getChildren = function() return { leaf } end, getPhotos = function() return {} end } }
+end
+function catalog:getChildCollections()
+    local out = {}
+    for _, c in pairs(world.collections) do if not c.isSet then table.insert(out, c) end end
+    return out
+end
+function catalog:getChildCollectionSets() return {} end
+function catalog:createCollection(name) return world.addCollection(700, name) end
+function catalog:createCollectionSet(name) return world.addCollection(800, name, { isSet = true }) end
+function catalog:getKeywords() return world.keywords end
+function catalog:getCollectionByLocalIdentifier(id) return world.collections[id] end
+function catalog:createSmartCollection(name, query) world.lastQuery = query; return world.addCollection(900, name, { smart = true }) end
+function catalog:findPhotos(args) world.lastQuery = args.searchDesc; return world.photos end
+function catalog:findPhotoByPath(path)
+    for _, p in ipairs(world.photos) do if p.raw.path == path then return p end end
+end
+function catalog:addPhoto(path) return world.addPhoto(500 + #world.photos, { path = path }) end
+
+-- Develop controller: acts on the active photo only.
+local controller = {}
+world.controller = controller
+world.masks, world.selectedMask, world.values = {}, nil, {}
+local function inDevelop() assert(world.module == "develop", "not in Develop") end
+function controller.getRange(name) if name == "Exposure" then return -5, 5 end return nil end
+function controller.setAutoTone() inDevelop(); world.active.settings.Exposure2012 = 0.7 end
+function controller.setAutoWhiteBalance() inDevelop(); world.active.settings.WhiteBalance = "Auto" end
+function controller.resetAllDevelopAdjustments() inDevelop(); world.active.wasReset = true end
+function controller.stopTracking() end
+function controller.selectTool(name) world.tool = name end
+function controller.getAllMasks() inDevelop(); return copy(world.masks) end
+function controller.getSelectedMask() return world.selectedMask end
+function controller.selectMask(id) assert(type(id) == "string", "mask id must be a string"); world.selectedMask = id end
+function controller.createNewMask(kind, subtype)
+    inDevelop()
+    if kind == "rangeMask" or world.nothingFound then return end
+    local id = "M" .. (#world.masks + 1)
+    table.insert(world.masks, { ID = id, Name = "Mask", Tools = { { ID = "T1", Type = kind, Subtype = subtype, Inverted = false } } })
+    world.selectedMask = id
+end
+function controller.addToCurrentMask(kind, subtype)
+    for _, m in ipairs(world.masks) do
+        if m.ID == world.selectedMask then table.insert(m.Tools, { ID = "T" .. #m.Tools + 1, Type = kind, Subtype = subtype }) end
+    end
+end
+function controller.deleteMask(id)
+    for i, m in ipairs(world.masks) do if m.ID == id then table.remove(world.masks, i) return end end
+end
+function controller.invertMask(id)
+    for _, m in ipairs(world.masks) do
+        if m.ID == id then for _, t in ipairs(m.Tools) do t.Inverted = not t.Inverted end end
+    end
+end
+function controller.setValue(name, value) if name ~= world.stubborn then world.values[name] = value end end
+function controller.getValue(name) return world.values[name] or 0 end
+function controller.detectDistractingPeople() world.detected = true end
+function controller.applyRemovalOnDetectedDistractingPeople() world.peopleRemoved = true end
+function controller.getEnhancePanelState() return { denoiseEnabled = true } end
+function controller.setEnhance(name, value, amount)
+    world.active.settings.FilterList = { Filters = { { Name = "Enhance", CompressedSettings = name .. tostring(value) .. tostring(amount) } } }
+end
+
+function controller.getReflectionRemovalPanelState()
+    return { dereflectSupported = true, dereflectState = world.dereflect == true, amount = world.dereflectAmount }
+end
+function controller.toggleReflectionRemoval(amount) inDevelop(); world.dereflect = not world.dereflect; world.dereflectAmount = amount end
+function controller.changeReflectionRemovalAmount(amount) world.dereflectAmount = amount end
+function controller.changeReflectionRemovalQuality(quality) world.dereflectQuality = quality end
+function controller.setLensBlurBokeh(name) world.bokeh = name end
+function controller.getSelectedLensBlurBokeh() return world.bokeh or "Circle" end
+function controller.toggleLensBlurDepthVisualization() world.depthView = not world.depthView end
+function controller.addPointColorSwatch(swatch) world.active.settings.PointColors = { swatch } end
+function controller.countAllSpots() return 2 end
+function controller.getAllSpots() return { { kind = "heal" }, { kind = "clone" } } end
+function controller.toggleOverlay() world.overlay = not world.overlay end
+function Photo:applyDevelopPreset(preset, plugin, amount, updateAI)
+    self:requireGate()
+    self.preset = { name = preset:getName(), amount = amount, updateAI = updateAI }
+end
+function Photo:updateAISettings() self:requireGate(); self.aiUpdated = true end
+
+local function join(a, b) return a:gsub("/$", "") .. "/" .. b end
+local function tick(seconds) world.clock = world.clock + (seconds or 0) end
+
+world.sdk = {
+    LrApplication = {
+        activeCatalog = function() return catalog end,
+        versionTable = function() return { major = 16, minor = 0, revision = 1 } end,
+        developPresetByUuid = function(uuid)
+            if uuid == "P1" then return { getName = function() return "Preset" end } end
+        end,
+        developPresetFolders = function()
+            local preset = { getName = function() return "Preset" end, getUuid = function() return "P1" end }
+            return { { getName = function() return "Folder" end, getDevelopPresets = function() return { preset } end } }
+        end,
+    },
+    LrTasks = { pcall = pcall, sleep = tick, yield = function() end, startAsyncTask = function(fn) fn() end },
+    LrDate = { currentTime = function() return world.clock end },
+    LrStringUtils = { encodeBase64 = function(text) return "b64:" .. text end },
+    LrDevelopController = controller,
+    LrApplicationView = {
+        getCurrentModuleName = function() return world.module end,
+        switchToModule = function(name) world.module = name end,
+    },
+    LrSelection = { selectNone = function() world.selection = {}; world.active = nil end },
+    LrPathUtils = {
+        child = join,
+        parent = function(path) return path:match("^(.*)/[^/]+$") end,
+        leafName = function(path) return path:match("[^/]+$") end,
+        isRelative = function(path) return path:sub(1, 1) ~= "/" end,
+        standardizePath = function(path) return path end,
+        getStandardFilePath = function(name) return (world.home or "/nowhere") .. (name == "home" and "" or "/" .. name) end,
+    },
+    LrFileUtils = {
+        exists = function(path)
+            if path:sub(1, 5) == "/out/" then return "file" end
+            return world.files and world.files[path] or false
+        end,
+        createAllDirectories = function(path) world.createdFolder = path end,
+        delete = function() end,
+    },
+    LrLogger = function() return { enable = function() end, trace = function() end } end,
+    LrUndo = { undo = function() end, redo = function() end, canUndo = function() return true end, canRedo = function() return false end },
+    LrExportSession = function(args)
+        world.export = args
+        return { renditions = function()
+            local i = 0
+            return function()
+                i = i + 1
+                local photo = args.photosToExport[i]
+                if photo then
+                    return i, { photo = photo, waitForRender = function() return true, "/out/" .. photo.localIdentifier .. ".jpg" end }
+                end
+            end
+        end }
+    end,
+    LrUUID = { generateUUID = function() return "TOKEN" end },
+    LrSocket = {}, LrFunctionContext = {}, LrDialogs = {},
+}
+
+return world

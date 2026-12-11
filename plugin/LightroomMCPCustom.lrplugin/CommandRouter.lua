@@ -1,5 +1,8 @@
+local LrApplication = import "LrApplication"
 local LrTasks = import "LrTasks"
 
+local ActionUtils = require "ActionUtils"
+local Config = require "Config"
 local Logger = require "Logger"
 local CatalogActions = require "CatalogActions"
 local CollectionActions = require "CollectionActions"
@@ -7,139 +10,204 @@ local DevelopActions = require "DevelopActions"
 local MetadataActions = require "MetadataActions"
 local MaskActions = require "MaskActions"
 local ExportActions = require "ExportActions"
+local EnhanceActions = require "EnhanceActions"
+local LibraryActions = require "LibraryActions"
+local PreviewActions = require "PreviewActions"
 
 local CommandRouter = {
     handlers = {},
+    -- Commands that change the catalog, the photos or what Lightroom shows.
+    writes = {},
 }
 
-local function register(name, handler)
+-- Parameters holding an ID that only means something in one catalog.
+local CATALOG_IDS = { "local_ids", "local_id", "source_id", "collection_id", "parent_id", "snapshot_id" }
+
+local function read(name, handler)
     CommandRouter.handlers[name] = handler
 end
 
-register("system.ping", function(_)
+local function write(name, handler)
+    CommandRouter.handlers[name] = handler
+    CommandRouter.writes[name] = true
+end
+
+local function countHandlers()
+    local count = 0
+    for _ in pairs(CommandRouter.handlers) do
+        count = count + 1
+    end
+    return count
+end
+
+read("system.ping", function(_)
     return {
         pong = true,
-        plugin = "Lightroom MCP Custom",
-        version = "0.4.0",
+        plugin = Config.NAME,
+        version = Config.VERSION,
         now = os.time(),
     }
 end)
 
-register("system.status", function(_)
+read("system.status", function(_)
     local state = _G.LightroomMCPCustom or {}
-    local count = 0
-    for _, _ in pairs(CommandRouter.handlers) do
-        count = count + 1
-    end
-
+    local version = LrApplication.versionTable()
     return {
         running = state.running == true,
         started_at = state.startedAt,
-        commands_registered = count,
+        commands_registered = countHandlers(),
+        plugin_version = Config.VERSION,
+        lightroom_version = string.format("%d.%d.%d", version.major or 0, version.minor or 0, version.revision or 0),
+        catalog = ActionUtils.catalogPath(),
         port_file = state.portFile,
         log_file = state.logFile,
     }
 end)
 
-register("system.list_commands", function(_)
-    local out = {}
+read("system.list_commands", function(_)
+    local out, writes = {}, {}
     for name, _ in pairs(CommandRouter.handlers) do
         out[#out + 1] = name
+        if CommandRouter.writes[name] then
+            writes[#writes + 1] = name
+        end
     end
     table.sort(out)
+    table.sort(writes)
     return {
         commands = out,
+        writes = writes,
         count = #out,
     }
 end)
 
-register("catalog.get_selected_photos", CatalogActions.getSelectedPhotos)
-register("catalog.get_active_photo", CatalogActions.getActivePhoto)
-register("catalog.find_photo_by_path", CatalogActions.findPhotoByPath)
+read("catalog.get_selected_photos", CatalogActions.getSelectedPhotos)
+read("catalog.get_active_photo", CatalogActions.getActivePhoto)
+read("catalog.find_photo_by_path", CatalogActions.findPhotoByPath)
+read("catalog.list_collections", CollectionActions.listCollections)
+read("catalog.get_previews", PreviewActions.getPreviews)
+read("catalog.info", LibraryActions.info)
+read("catalog.search", LibraryActions.search)
+read("catalog.list_folders", LibraryActions.listFolders)
+read("catalog.get_folder_photos", LibraryActions.getFolderPhotos)
+read("catalog.get_collection_photos", CollectionActions.getPhotos)
+write("catalog.select_photos", LibraryActions.selectPhotos)
+write("catalog.import_photos", LibraryActions.importPhotos)
+write("catalog.create_collection_set", CollectionActions.createSet)
+write("catalog.create_smart_collection", CollectionActions.createSmart)
+write("catalog.create_collection", CollectionActions.createCollection)
+write("catalog.add_to_collection", CollectionActions.addToCollection)
+write("catalog.remove_from_collection", CollectionActions.removeFromCollection)
+write("catalog.delete_collection", CollectionActions.deleteCollection)
+write("catalog.create_virtual_copy", CatalogActions.createVirtualCopy)
+write("catalog.export_photos", ExportActions.exportPhotos)
 
-register("develop.get_settings", DevelopActions.getSettings)
-register("develop.apply_settings", DevelopActions.applySettings)
-register("develop.set_param", DevelopActions.setParam)
-register("develop.get_param_range", DevelopActions.getParamRange)
-register("develop.list_params", DevelopActions.listParams)
-register("develop.list_param_ranges", DevelopActions.listParamRanges)
-register("develop.auto_white_balance", DevelopActions.autoWhiteBalance)
-register("develop.auto_tone", DevelopActions.autoTone)
-register("develop.reset_current_photo", DevelopActions.resetCurrentPhoto)
+read("develop.get_settings", DevelopActions.getSettings)
+read("develop.get_param_range", DevelopActions.getParamRange)
+read("develop.list_params", DevelopActions.listParams)
+read("develop.list_param_ranges", DevelopActions.listParamRanges)
+read("develop.list_snapshots", DevelopActions.listSnapshots)
+read("develop.list_lr_presets", DevelopActions.listLrPresets)
+write("develop.apply_settings", DevelopActions.applySettings)
+write("develop.set_param", DevelopActions.setParam)
+write("develop.auto_white_balance", DevelopActions.autoWhiteBalance)
+write("develop.auto_tone", DevelopActions.autoTone)
+write("develop.reset_current_photo", DevelopActions.resetCurrentPhoto)
+write("develop.create_snapshot", DevelopActions.createSnapshot)
+write("develop.apply_snapshot", DevelopActions.applySnapshot)
+write("develop.delete_snapshot", DevelopActions.deleteSnapshot)
+write("develop.apply_lr_preset", DevelopActions.applyLrPreset)
+write("develop.copy_settings", DevelopActions.copySettings)
 
-register("metadata.set_rating", MetadataActions.setRating)
-register("metadata.set_label", MetadataActions.setLabel)
-register("metadata.set_pick_status", MetadataActions.setPickStatus)
-register("metadata.set_title", MetadataActions.setTitle)
-register("metadata.set_caption", MetadataActions.setCaption)
-register("metadata.add_keywords", MetadataActions.addKeywords)
-register("metadata.remove_keywords", MetadataActions.removeKeywords)
+read("metadata.get_fields", MetadataActions.getFields)
+read("metadata.list_keywords", MetadataActions.listKeywords)
+write("metadata.set_fields", MetadataActions.setFields)
+write("metadata.set_gps", MetadataActions.setGps)
+write("metadata.set_rating", MetadataActions.setRating)
+write("metadata.set_label", MetadataActions.setLabel)
+write("metadata.set_pick_status", MetadataActions.setPickStatus)
+write("metadata.set_title", MetadataActions.setTitle)
+write("metadata.set_caption", MetadataActions.setCaption)
+write("metadata.add_keywords", MetadataActions.addKeywords)
+write("metadata.remove_keywords", MetadataActions.removeKeywords)
+write("metadata.rotate_left", MetadataActions.rotateLeft)
+write("metadata.rotate_right", MetadataActions.rotateRight)
 
-register("masks.select_tool", MaskActions.selectTool)
-register("masks.create_ai_mask", MaskActions.createAIMask)
-register("masks.select_mask", MaskActions.selectMask)
-register("masks.toggle_overlay", MaskActions.toggleOverlay)
-register("masks.toggle_invert", MaskActions.toggleInvert)
-register("masks.get_local_settings", MaskActions.getLocalSettings)
-register("masks.set_local_settings", MaskActions.setLocalSettings)
-register("masks.list_local_params", MaskActions.listLocalParams)
+read("ai.list_spots", EnhanceActions.listSpots)
+write("ai.set_enhance", EnhanceActions.setEnhance)
+write("ai.set_reflection_removal", EnhanceActions.setReflectionRemoval)
+write("ai.remove_people", EnhanceActions.removePeople)
+write("ai.update_settings", EnhanceActions.updateAiSettings)
+write("ai.set_lens_blur", EnhanceActions.setLensBlur)
+write("ai.toggle_depth_view", EnhanceActions.toggleDepthView)
+write("ai.add_point_color", EnhanceActions.addPointColor)
 
-register("system.undo", DevelopActions.undo)
-register("system.redo", DevelopActions.redo)
-register("system.can_undo", DevelopActions.canUndo)
+-- These two open the photo in Develop to read it, but change nothing in it.
+read("masks.list", MaskActions.listMasks)
+read("masks.get_local_settings", MaskActions.getLocalSettings)
+read("masks.list_local_params", MaskActions.listLocalParams)
+write("masks.select_tool", MaskActions.selectTool)
+write("masks.create_ai_mask", MaskActions.createAIMask)
+write("masks.select_mask", MaskActions.selectMask)
+write("masks.delete", MaskActions.deleteMask)
+write("masks.toggle_overlay", MaskActions.toggleOverlay)
+write("masks.toggle_invert", MaskActions.toggleInvert)
+write("masks.set_local_settings", MaskActions.setLocalSettings)
 
-register("develop.create_snapshot", DevelopActions.createSnapshot)
-register("develop.list_snapshots", DevelopActions.listSnapshots)
-register("develop.apply_snapshot", DevelopActions.applySnapshot)
-register("develop.delete_snapshot", DevelopActions.deleteSnapshot)
+read("system.can_undo", DevelopActions.canUndo)
+write("system.undo", DevelopActions.undo)
+write("system.redo", DevelopActions.redo)
 
-register("develop.list_lr_presets", DevelopActions.listLrPresets)
-register("develop.apply_lr_preset", DevelopActions.applyLrPreset)
-register("develop.toggle_lens_blur_depth_viz", DevelopActions.toggleLensBlurDepthViz)
-register("develop.set_lens_blur_bokeh", DevelopActions.setLensBlurBokeh)
+local function failure(requestId, code, message)
+    return {
+        id = requestId,
+        success = false,
+        error = { code = code, message = message },
+    }
+end
 
-register("catalog.list_collections", CollectionActions.listCollections)
-register("catalog.create_collection", CollectionActions.createCollection)
-register("catalog.add_to_collection", CollectionActions.addToCollection)
-register("catalog.remove_from_collection", CollectionActions.removeFromCollection)
-register("catalog.delete_collection", CollectionActions.deleteCollection)
-register("catalog.create_virtual_copy", CatalogActions.createVirtualCopy)
-
-register("metadata.rotate_left", MetadataActions.rotateLeft)
-register("metadata.rotate_right", MetadataActions.rotateRight)
-
-register("catalog.export_photos", ExportActions.exportPhotos)
+-- IDs read in one catalog can name other photos in the next one, so a write by
+-- ID needs the catalog it was read from to still be the open one.
+local function catalogProblem(command, params, expected)
+    if not CommandRouter.writes[command] then
+        return nil
+    end
+    local usesId = false
+    for _, name in ipairs(CATALOG_IDS) do
+        usesId = usesId or params[name] ~= nil
+    end
+    if not usesId then
+        return nil
+    end
+    local open = ActionUtils.catalogPath()
+    if expected == nil then
+        return "Read the photos first (for example get_selected_photos): IDs are only valid in the "
+            .. "catalog they come from. Nothing was changed."
+    end
+    if open ~= expected then
+        return "Lightroom now has another catalog open (" .. tostring(open) .. "). The IDs come from "
+            .. tostring(expected) .. ". Read the photos again before writing. Nothing was changed."
+    end
+    return nil
+end
 
 function CommandRouter.dispatch(request)
-    if type(request) ~= "table" then
-        error("request payload must be an object")
-    end
-
     local requestId = request.id
     local command = request.command
-    local params = request.params or {}
+    local params = type(request.params) == "table" and request.params or {}
 
     if type(command) ~= "string" or command == "" then
-        return {
-            id = requestId,
-            success = false,
-            error = {
-                code = "INVALID_REQUEST",
-                message = "command is required",
-            },
-        }
+        return failure(requestId, "INVALID_REQUEST", "command is required")
     end
 
     local handler = CommandRouter.handlers[command]
     if not handler then
-        return {
-            id = requestId,
-            success = false,
-            error = {
-                code = "UNKNOWN_COMMAND",
-                message = "No handler for command: " .. command,
-            },
-        }
+        return failure(requestId, "UNKNOWN_COMMAND", "No handler for command: " .. command)
+    end
+
+    local problem = catalogProblem(command, params, request.expected_catalog)
+    if problem then
+        return failure(requestId, "CATALOG_CHANGED", problem)
     end
 
     Logger.debug("Dispatching command: " .. command)
@@ -149,19 +217,13 @@ function CommandRouter.dispatch(request)
 
     if not ok then
         Logger.error("Command failed: " .. command .. " -> " .. tostring(result))
-        return {
-            id = requestId,
-            success = false,
-            error = {
-                code = "COMMAND_FAILED",
-                message = tostring(result),
-            },
-        }
+        return failure(requestId, "COMMAND_FAILED", tostring(result))
     end
 
     return {
         id = requestId,
         success = true,
+        catalog = ActionUtils.catalogPath(),
         result = result,
     }
 end

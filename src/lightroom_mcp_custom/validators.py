@@ -1,9 +1,18 @@
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from typing import Any
 
-from .develop_params import BOOL_PARAMS, ENUM_PARAMS, KNOWN_PARAMS, PARAM_RANGES, PASSTHROUGH_PARAMS
+from .develop_params import (
+    BOOL_PARAMS,
+    ENUM_PARAMS,
+    KNOWN_PARAMS,
+    LENS_BLUR_PARAMS,
+    LOCAL_PARAMS,
+    PARAM_RANGES,
+    PASSTHROUGH_PARAMS,
+)
 
 
 @dataclass
@@ -71,6 +80,9 @@ def validate_develop_settings(
         if not isinstance(key, str) or not key:
             raise ValueError("all setting keys must be non-empty strings")
 
+        if key in LENS_BLUR_PARAMS:
+            raise ValueError(f"{key} cannot be set this way: use the set_lens_blur tool")
+
         if key not in KNOWN_PARAMS and key not in PARAM_RANGES:
             if strict:
                 raise ValueError(f"unsupported develop parameter: {key}")
@@ -95,6 +107,8 @@ def validate_develop_settings(
 
         low, high = PARAM_RANGES[key]
         value = _to_float(raw_value)
+        if not math.isfinite(value):
+            raise ValueError(f"{key} must be a finite number")
 
         if value < low or value > high:
             if clamp:
@@ -118,6 +132,9 @@ def validate_local_ids(local_ids: list[int] | None) -> list[int] | None:
         return None
     if not isinstance(local_ids, list):
         raise TypeError("local_ids must be a list of integers")
+    if not local_ids:
+        # An empty search result must not turn into "the current selection".
+        raise ValueError("local_ids is empty: nothing to do. Omit it to use the selection.")
     out: list[int] = []
     for raw in local_ids:
         if isinstance(raw, bool):
@@ -141,3 +158,41 @@ def validate_pick_status(status: int) -> int:
     if value not in (-1, 0, 1):
         raise ValueError("pick_status must be -1 (reject), 0 (unflag), or 1 (pick)")
     return value
+
+
+def validate_local_settings(settings: dict[str, Any]) -> ValidationResult:
+    """Check the local_* sliders of a mask and clamp them to their range."""
+    if not isinstance(settings, dict) or not settings:
+        raise ValueError("settings must be a non-empty dictionary")
+    sanitized: dict[str, Any] = {}
+    warnings: list[str] = []
+    for key, raw_value in settings.items():
+        if key not in LOCAL_PARAMS:
+            raise ValueError(f"unknown local setting: {key}. Use list_local_params.")
+        low, high = LOCAL_PARAMS[key]
+        value = _to_float(raw_value)
+        if not math.isfinite(value):
+            raise ValueError(f"{key} must be a finite number")
+        sanitized[key] = min(max(value, low), high)
+        if sanitized[key] != value:
+            warnings.append(f"clamped {key} from {value} to {sanitized[key]}")
+    return ValidationResult(sanitized=sanitized, warnings=warnings)
+
+
+def validate_tone_curve(points: list[list[float]]) -> list[int]:
+    """Turn [[input, output], ...] into the flat list Lightroom stores."""
+    if not isinstance(points, list) or not 2 <= len(points) <= 16:
+        raise ValueError("a curve needs 2 to 16 [input, output] points")
+    flat: list[int] = []
+    previous = -1
+    for point in points:
+        if len(point) != 2:
+            raise ValueError("each point must be [input, output]")
+        x, y = (int(round(_to_float(value))) for value in point)
+        if not (0 <= x <= 255 and 0 <= y <= 255):
+            raise ValueError("curve values must be from 0 to 255")
+        if x <= previous:
+            raise ValueError("curve inputs must increase from point to point")
+        previous = x
+        flat += [x, y]
+    return flat

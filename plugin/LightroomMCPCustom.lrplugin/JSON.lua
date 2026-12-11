@@ -61,7 +61,7 @@ local function encodeValue(value)
     end
     if kind == "number" then
         if value ~= value or value <= -math.huge or value >= math.huge then
-            error("cannot encode non-finite number")
+            return "null"
         end
         return tostring(value)
     end
@@ -78,14 +78,12 @@ local function encodeValue(value)
             return "[" .. table.concat(out, ",") .. "]"
         end
         for key, child in pairs(value) do
-            if type(key) ~= "string" then
-                error("object key must be a string")
-            end
-            out[#out + 1] = encodeString(key) .. ":" .. encodeValue(child)
+            out[#out + 1] = encodeString(tostring(key)) .. ":" .. encodeValue(child)
         end
         return "{" .. table.concat(out, ",") .. "}"
     end
-    error("unsupported JSON type: " .. kind)
+    -- Lightroom objects have no JSON form; one must not cost the whole reply.
+    return encodeString(tostring(value))
 end
 
 function JSON.encode(value)
@@ -146,6 +144,14 @@ function JSON.decode(input)
                     end
                     local code = tonumber(hex, 16)
                     index = index + 4
+                    -- Characters such as emoji arrive as two escapes.
+                    if code >= 0xD800 and code <= 0xDBFF then
+                        local low = input:match("^\\u([dD][c-fC-F]%x%x)", index)
+                        if low then
+                            code = 0x10000 + (code - 0xD800) * 1024 + (tonumber(low, 16) - 0xDC00)
+                            index = index + 6
+                        end
+                    end
                     if code < 128 then
                         out[#out + 1] = string.char(code)
                     elseif code < 2048 then
@@ -158,7 +164,11 @@ function JSON.decode(input)
                         local b3 = (code % 64) + 128
                         out[#out + 1] = string.char(b1, b2, b3)
                     else
-                        out[#out + 1] = "?"
+                        local b1 = math.floor(code / 262144) + 240
+                        local b2 = (math.floor(code / 4096) % 64) + 128
+                        local b3 = (math.floor(code / 64) % 64) + 128
+                        local b4 = (code % 64) + 128
+                        out[#out + 1] = string.char(b1, b2, b3, b4)
                     end
                 else
                     local mapped = unescapeMap[esc]

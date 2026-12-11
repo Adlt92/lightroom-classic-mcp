@@ -1,0 +1,208 @@
+"""Calls the MCP tools with the real plugin code behind them, on a fake Lightroom."""
+
+from __future__ import annotations
+
+import base64
+import io
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+from lua_plugin import LuaPlugin
+from PIL import Image, ImageDraw, ImageFilter
+
+from lightroom_mcp_custom import images, runtime
+from lightroom_mcp_custom.bridge import BridgeCommandError
+from lightroom_mcp_custom.develop_params import LOCAL_PARAMS
+from lightroom_mcp_custom.server import mcp
+from lightroom_mcp_custom.tools import core
+from lightroom_mcp_custom.validators import validate_develop_settings, validate_tone_curve
+
+SOURCES = Path(runtime.__file__).parent
+
+
+class LuaBridge:
+    """Stands in for the sockets: hands each command to the Lua plugin."""
+
+    def __init__(self, plugin: LuaPlugin) -> None:
+        self.plugin = plugin
+
+    async def send_command(self, command: str, params: Any = None, timeout_s: Any = None) -> Any:
+        reply = self.plugin.raw(command, params)
+        if not reply["success"]:
+            raise BridgeCommandError(reply["error"]["message"])
+        return reply["result"]
+
+
+@pytest.fixture
+def lr(monkeypatch: pytest.MonkeyPatch) -> LuaPlugin:
+    plugin = LuaPlugin(photos=3)
+    monkeypatch.setattr(runtime, "bridge", LuaBridge(plugin))
+    return plugin
+
+
+async def use(name: str, **arguments: Any) -> Any:
+    content, structured = await mcp.call_tool(name, arguments)
+    return structured
+
+
+def picture(*, blur: float = 0, shift: int = 0, background: str = "gray") -> bytes:
+    image = Image.new("RGB", (900, 600), background)
+    draw = ImageDraw.Draw(image)
+    for i in range(12):
+        box = (40 + 70 * i + shift, 60 + 30 * i, 90 + 70 * i + shift, 200 + 30 * i)
+        draw.rectangle(box, fill=(20 * i, 250 - 20 * i, 90))
+    out = io.BytesIO()
+    image.filter(ImageFilter.GaussianBlur(blur)).save(out, "JPEG", quality=92)
+    return out.getvalue()
+
+
+async def test_tools_only_use_commands_the_plugin_has(lr: LuaPlugin) -> None:
+    known = set(lr.call("system.list_commands")["commands"])
+    used = set()
+    for path in (SOURCES / "tools").glob("*.py"):
+        prefixes = r"system|catalog|develop|metadata|masks|ai"
+        used |= set(re.findall(rf'"((?:{prefixes})\.[a-z_]+)"', path.read_text()))
+    assert used <= known
+    # Kept for raw use: the tools do the same work another way.
+    assert known - used == {"develop.set_param", "masks.list_local_params"}
+
+
+async def test_every_tool_says_whether_it_writes(lr: LuaPlugin) -> None:
+    writes = set(lr.call("system.list_commands")["writes"])
+    for tool in await mcp.list_tools():
+        assert tool.description, tool.name
+        assert tool.annotations is not None
+    readers = {t.name for t in await mcp.list_tools() if t.annotations.readOnlyHint}
+    for path in (SOURCES / "tools").glob("*.py"):
+        for body in path.read_text().split("@tool(")[1:]:
+            name = re.search(r"async def (\w+)", body).group(1)
+            commands = set(re.findall(r'"([a-z]+\.[a-z_]+)"', body.split("\n@tool(")[0]))
+            if name in readers:
+                assert not commands & writes, f"{name} is marked read-only"
+
+
+async def test_local_sliders_match_the_plugin(lr: LuaPlugin) -> None:
+    assert set(lr.call("masks.list_local_params")["parameters"]) == set(LOCAL_PARAMS)
+
+
+async def test_edit_then_read_a_group(lr: LuaPlugin) -> None:
+    lr.select(1)
+    result = await use("set_develop_group", group="basic", values={"Exposure": 0.5, "Shadows": 300})
+    assert result["updated"] == 1
+    assert "clamped Shadows" in result["validation_warnings"][0]
+    group = await use("get_develop_group_settings", group="basic_tone")
+    assert (group["settings"]["Exposure"], group["settings"]["Shadows"]) == (0.5, 100)
+    # The old Contrast key holds 25, but the slider is at 0.
+    assert group["settings"]["Contrast"] == 0
+
+
+async def test_batch_continues_after_an_error(lr: LuaPlugin) -> None:
+    result = await use(
+        "batch_apply_develop_operations",
+        operations=[
+            {"parameter": "Vibrance"},
+            {"settings": {"Vibrance": 5}, "local_ids": []},
+            {"parameter": "Vibrance", "value": 9, "local_ids": [2]},
+        ],
+    )
+    assert (result["succeeded"], result["failed"], result["not_run"]) == (1, 2, 0)
+    assert lr.get("world.photos[2].settings.Vibrance") == 9
+    assert lr.get("world.photos[1].settings.Vibrance") == 0
+
+
+async def test_empty_ids_are_refused(lr: LuaPlugin) -> None:
+    lr.select(1)
+    with pytest.raises(Exception, match="local_ids is empty"):
+        await use("rotate_left", local_ids=[])
+    assert lr.get("world.photos[1].rotation") is None
+
+
+async def test_tone_curve(lr: LuaPlugin) -> None:
+    lr.select(1)
+    await use("set_tone_curve", points=[[0, 0], [64, 54], [255, 255]])
+    assert list(lr.get("world.photos[1].settings.ToneCurvePV2012").values()) == [0, 0, 64, 54, 255, 255]
+    for bad in ([[0, 0]], [[9, 0], [9, 5]], [[0, 0], [300, 5]]):
+        with pytest.raises(ValueError):
+            validate_tone_curve(bad)
+
+
+async def test_lens_blur_sliders_point_to_their_tool() -> None:
+    with pytest.raises(ValueError, match="set_lens_blur"):
+        validate_develop_settings({"LensBlurAmount": 50})
+
+
+async def test_search_passes_every_filter(lr: LuaPlugin) -> None:
+    result = await use("search_photos", text="mer", flag="pick", label="red", edited=True, limit=1)
+    assert result["returned"] == 1
+    query = [lr.get(f"world.lastQuery[{i}].criteria") for i in range(1, 5)]
+    assert query == ["all", "pick", "labelColor", "hasAdjustments"]
+
+
+async def test_previews_are_images(lr: LuaPlugin, monkeypatch: pytest.MonkeyPatch) -> None:
+    jpeg = picture()
+
+    async def previews(*_: Any, **__: Any) -> dict[str, Any]:
+        photo = {"local_id": 1, "file_name": "a.dng", "data": base64.b64encode(jpeg).decode()}
+        return {"previews": [photo, {"local_id": 2, "error": "offline"}], "remaining_ids": [3]}
+
+    monkeypatch.setattr(core, "call_on", previews)
+    content = await mcp.call_tool("get_photo_previews", {"local_ids": [1, 2, 3]})
+    assert [item.type for item in content] == ["text", "image", "text", "text"]
+    assert base64.b64decode(content[1].data) == jpeg
+    assert "offline" in content[2].text and "[3]" in content[3].text
+
+
+def test_measures() -> None:
+    sharp, soft = images.measure(picture()), images.measure(picture(blur=4))
+    assert sharp.sharpness > 2 * soft.sharpness
+    assert images.measure(picture(background="white")).highlights_clipped_pct > 40
+    assert sharp.highlights_clipped_pct < 5
+
+
+def test_culling_keeps_the_sharpest_of_each_burst() -> None:
+    other = Image.linear_gradient("L").convert("RGB")
+    out = io.BytesIO()
+    other.save(out, "JPEG")
+
+    def photo(number: int, seconds: float | None, jpeg: bytes) -> dict[str, Any]:
+        return {"local_id": number, "capture_time": seconds, "stats": images.measure(jpeg)}
+
+    photos = [
+        photo(1, 10, picture(blur=3)),
+        photo(2, 11, picture(shift=3)),
+        photo(3, 12, picture(blur=5)),
+        photo(4, 13, out.getvalue()),  # another subject, right after
+        photo(5, 900, picture()),  # same subject, much later
+        photo(6, None, picture()),
+    ]
+    (burst,) = images.suggest_culling(photos)
+    assert burst["keep"] == [2]
+    assert set(burst["reject_candidates"]) == {1, 3}
+
+
+def tool_names(**env: str) -> set[str]:
+    code = (
+        "import asyncio, json; from lightroom_mcp_custom.server import mcp; "
+        "print(json.dumps([t.name for t in asyncio.run(mcp.list_tools())]))"
+    )
+    environment = {**os.environ, "PYTHONPATH": str(SOURCES.parent), **env}
+    done = subprocess.run(
+        [sys.executable, "-c", code], env=environment, capture_output=True, text=True, check=True
+    )
+    return set(json.loads(done.stdout))
+
+
+def test_read_only_mode_and_toolsets() -> None:
+    everything = tool_names()
+    readers = tool_names(LIGHTROOM_MCP_READ_ONLY="1")
+    assert {"get_photo_previews", "search_photos", "list_masks"} <= readers
+    assert not {"set_rating", "export_photos", "undo", "send_raw_lightroom_command"} & readers
+    masks = tool_names(LIGHTROOM_MCP_TOOLSETS="masks")
+    assert {"list_masks", "get_selected_photos"} <= masks < everything
+    assert "set_rating" not in masks

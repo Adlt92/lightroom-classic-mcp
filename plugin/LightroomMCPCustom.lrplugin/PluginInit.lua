@@ -1,10 +1,11 @@
+local Config = require "Config"
 local Logger = require "Logger"
 local SocketBridge = require "SocketBridge"
 
 _G.LightroomMCPCustom = {
     running = false,
     startedAt = os.time(),
-    portFile = "/tmp/lightroom_mcp_custom_ports.json",
+    portFile = Config.portFile(),
     logFile = Logger.getPath(),
 }
 

@@ -18,10 +18,10 @@ open. This avoids surprising app launches when an MCP client probes the server.
 The preferred operating pattern is:
 
 1. open Lightroom
-2. call `get_active_photo_file` or `get_selected_photo_files`
-3. inspect the original file from the returned absolute path
-4. apply Lightroom edits through MCP
-5. export only when you need rendered verification or final output
+2. look at the photo with `get_photo_previews`
+3. apply Lightroom edits through MCP
+4. look again with `get_photo_previews`
+5. export only for final output
 
 If you want the MCP registration to open Lightroom automatically, use:
 
@@ -98,7 +98,7 @@ You can also print the repo-local JSON snippet with:
 Codex / Claude prompt shape:
 
 ```text
-Use get_active_photo_file first. Inspect the original image from the returned path. Describe the edit plan before changing Lightroom. Create a snapshot, apply the edit, and only export if I ask for verification.
+Look at the active photo. Describe the edit plan before changing Lightroom. Create a snapshot, apply the edit, then show me the result.
 ```
 
 This keeps inspection, editing, and export clearly separated.

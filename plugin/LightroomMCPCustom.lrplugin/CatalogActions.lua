@@ -1,112 +1,98 @@
+local LrTasks = import "LrTasks"
+
 local ActionUtils = require "ActionUtils"
+local DevelopSession = require "DevelopSession"
 
 local CatalogActions = {}
 
+local fail = ActionUtils.fail
+
+local MAX_VIRTUAL_COPIES = 25
+
 function CatalogActions.getSelectedPhotos(params)
     local catalog = ActionUtils.getCatalog()
-    local limit = 200
-    if params and params.limit then
-        local parsed = tonumber(params.limit)
-        if parsed and parsed > 0 then
-            limit = math.floor(parsed)
-        end
+    if not catalog:getTargetPhoto() then
+        return {
+            total_selected = 0,
+            returned = 0,
+            photos = {},
+            catalog = catalog:getPath(),
+            note = "Nothing is selected in Lightroom.",
+        }
     end
-
-    local result = {}
-    local total = 0
-
-    catalog:withReadAccessDo(function()
-        local photos = catalog:getTargetPhotos() or {}
-        total = #photos
-        local count = math.min(total, limit)
-        for i = 1, count do
-            result[#result + 1] = ActionUtils.photoToSummary(photos[i])
-        end
-    end)
-
+    local page = ActionUtils.page(catalog:getTargetPhotos() or {}, params, 200)
     return {
-        total_selected = total,
-        returned = #result,
-        photos = result,
+        total_selected = page.total,
+        returned = page.returned,
+        offset = page.offset,
+        has_more = page.has_more,
+        photos = page.photos,
+        catalog = catalog:getPath(),
     }
 end
 
 function CatalogActions.getActivePhoto(_)
-    local catalog = ActionUtils.getCatalog()
-    local summary = nil
-
-    catalog:withReadAccessDo(function()
-        local active = catalog:getTargetPhoto()
-        if not active then
-            error("No active photo selected")
-        end
-        summary = ActionUtils.photoToSummary(active)
-    end)
-
-    if not summary then
-        error("No active photo selected")
-    end
-
-    return {
-        photo = summary,
-    }
+    local photo = ActionUtils.resolveOne(nil)
+    return { photo = ActionUtils.summaries({ photo })[1], catalog = ActionUtils.catalogPath() }
 end
 
 function CatalogActions.findPhotoByPath(params)
-    if not params or type(params.path) ~= "string" or params.path == "" then
-        error("path is required")
-    end
-
+    local path = ActionUtils.requireString(params, "path")
     local catalog = ActionUtils.getCatalog()
-    local photo = nil
-
-    catalog:withReadAccessDo(function()
-        photo = catalog:findPhotoByPath(params.path)
-    end)
-
-    if not photo then
-        return {
-            found = false,
-            path = params.path,
-        }
+    -- macOS stores accents in two ways. The server sends the second spelling
+    -- when there is one.
+    for _, candidate in ipairs({ path, params.alternate_path }) do
+        local photo = catalog:findPhotoByPath(candidate)
+        if photo then
+            return { found = true, photo = ActionUtils.summaries({ photo })[1] }
+        end
     end
-
-    return {
-        found = true,
-        photo = ActionUtils.photoToSummary(photo),
-    }
+    return { found = false, path = path }
 end
 
+-- createVirtualCopies copies the whole selection, so each photo is selected
+-- alone first. Adapted from Automaat/lightroom-mcp (MIT, see
+-- THIRD_PARTY_NOTICES.md).
 function CatalogActions.createVirtualCopy(params)
-    local catalog = ActionUtils.getCatalog()
-    local photos = ActionUtils.resolvePhotos(params)
-    if not photos or #photos == 0 then
-        error("No target photos found")
+    local photos, missing = ActionUtils.resolveTargets(params)
+    if #photos > MAX_VIRTUAL_COPIES then
+        fail("At most " .. MAX_VIRTUAL_COPIES .. " photos per call, got " .. #photos .. ".")
+    end
+    local copyName = params.copy_name
+    if copyName ~= nil and (type(copyName) ~= "string" or copyName == "") then
+        fail("copy_name must be text")
     end
 
-    local created = 0
-    local failures = {}
-
-    catalog:withWriteAccessDo("MCP Create Virtual Copies", function()
+    local catalog = ActionUtils.getCatalog()
+    local copies, failures = {}, {}
+    DevelopSession.run("create_virtual_copy", function(state)
         for _, photo in ipairs(photos) do
-            local ok, err = pcall(function()
-                catalog:createVirtualCopies(nil)
+            local ok, problem = LrTasks.pcall(function()
+                if not DevelopSession.activate(photo, state) then
+                    fail("Could not select the photo.")
+                end
+                local created = catalog:createVirtualCopies(copyName) or {}
+                for _, copy in ipairs(created) do
+                    copies[#copies + 1] = { local_id = copy.localIdentifier, source_id = photo.localIdentifier }
+                end
+                if #created ~= 1 then
+                    fail("Lightroom made " .. #created .. " copies instead of 1.")
+                end
             end)
-            if ok then
-                created = created + 1
-            else
-                failures[#failures + 1] = {
-                    local_id = photo.localIdentifier,
-                    error = tostring(err),
-                }
+            if not ok then
+                failures[#failures + 1] = { local_id = photo.localIdentifier, error = tostring(problem) }
             end
         end
     end)
-
+    if #copies == 0 then
+        fail("No virtual copy was created. " .. tostring(failures[1] and failures[1].error))
+    end
     return {
-        requested = #photos,
-        created = created,
+        requested = #photos + #missing,
+        created = #copies,
+        copies = copies,
         failures = failures,
+        missing_ids = missing,
     }
 end
 

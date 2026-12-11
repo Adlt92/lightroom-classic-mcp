@@ -31,10 +31,14 @@ inspect originals directly without forcing every visual check through an export.
 
 ### 3. The handshake is explicit
 
-When the plugin bridge starts, it writes the active send/receive ports into
-`/tmp/lightroom_mcp_custom_ports.json`. The Python bridge waits for that file,
-reads the ports, and then connects. That makes startup deterministic and keeps
-the plugin and MCP server loosely coupled.
+When the plugin bridge starts, it writes its ports and a random token into
+`lightroom_mcp_custom_ports.json`, in the user's Lightroom support folder. The
+Python bridge reads that file, connects, and checks the link with a ping. The
+plugin refuses any request without the token, so a web page that finds the port
+cannot drive Lightroom.
+
+The plugin serves one client at a time. The bridge lets go after 15 idle seconds,
+and waits up to 25 seconds when the plugin is busy with another session.
 
 ### 4. The managed startup script closes the reliability gap
 
@@ -53,6 +57,24 @@ The Python side validates and clamps develop parameters before they reach the
 plugin. That reduces bad writes, gives better error messages, and makes MCP
 clients safer to use.
 
+### 6. Writes are read back
+
+Lightroom accepts unknown develop keys without an error. The plugin reads each
+photo after a write and reports what was not kept. `DevelopKeys.lua` turns plain
+names such as `Exposure` into the key of the photo's process version.
+
+### 7. IDs belong to one catalog
+
+The server remembers which catalog its photo IDs came from and sends it with each
+request. The plugin refuses a write by ID when another catalog is open.
+
+### 8. Develop work restores the view
+
+`LrDevelopController` only acts on the photo open in Develop. `DevelopSession.lua`
+opens each photo, checks that it is the active one, and puts back the module, the
+source and the selection. Mask tools stay on the photo: the selected mask is part
+of the view.
+
 ## Operational Lessons
 
 The clean-install and packaging pass surfaced a few concrete lessons:
@@ -62,7 +84,7 @@ The clean-install and packaging pass surfaced a few concrete lessons:
 - auto-launching Lightroom from the MCP wrapper is convenient for demos but noisy in daily use
 - version strings must be updated in the Lightroom plugin code, not just package metadata
 - the project should be tested from a true fresh clone, not only from a long-lived working tree
-- export is best treated as verification/output, not the default path for inspection
+- previews show the edited photo without writing a file, so export is only for final output
 - the MCP should stay low-level and general-purpose; examples belong in docs rather than new opinionated workflow APIs
 
 ## Public Release Constraints

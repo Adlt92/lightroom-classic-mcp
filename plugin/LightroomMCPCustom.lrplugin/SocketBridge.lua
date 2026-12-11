@@ -2,7 +2,9 @@ local LrFileUtils = import "LrFileUtils"
 local LrFunctionContext = import "LrFunctionContext"
 local LrSocket = import "LrSocket"
 local LrTasks = import "LrTasks"
+local LrUUID = import "LrUUID"
 
+local Config = require "Config"
 local Logger = require "Logger"
 local JSON = require "JSON"
 local CommandRouter = require "CommandRouter"
@@ -21,14 +23,18 @@ local state = {
     receiveBuffer = "",
     sessionId = nil,
     startedAt = nil,
-    needsRestart = false,  -- NEW: Flag for restart needed
+    token = nil,
+    needsRestart = false,
 }
 
-local PORT_FILE = "/tmp/lightroom_mcp_custom_ports.json"
+local PORT_FILE = Config.portFile()
+local MAX_REQUEST_BYTES = 16 * 1024 * 1024
 
 local function cleanupPortFile()
-    if LrFileUtils.exists(PORT_FILE) then
-        LrFileUtils.delete(PORT_FILE)
+    for _, path in ipairs({ PORT_FILE, Config.LEGACY_PORT_FILE }) do
+        if LrFileUtils.exists(path) then
+            LrFileUtils.delete(path)
+        end
     end
 end
 
@@ -38,9 +44,10 @@ local function writePortFileIfReady()
             send_port = state.senderPort,
             receive_port = state.receiverPort,
             session_id = state.sessionId,
+            token = state.token,
             started_at = state.startedAt,
-            plugin = "Lightroom MCP Custom",
-            version = "0.4.0",
+            plugin = Config.NAME,
+            version = Config.VERSION,
         })
         local file = io.open(PORT_FILE, "w")
         if file then
@@ -182,24 +189,33 @@ local function sendResponse(response, preferredSocket)
     return false
 end
 
+-- Returns false when the text is not a complete JSON request.
 local function handleMessageLine(line, sourceSocket)
-    if line == nil or line == "" then
-        return
+    if line == nil or line:match("^%s*$") then
+        return true
     end
 
-    local ok, request = pcall(function()
-        return JSON.decode(line)
-    end)
+    local ok, request = pcall(JSON.decode, line)
     if not ok then
-        Logger.error("Invalid JSON request: " .. tostring(request))
-        return
+        return false, tostring(request)
     end
 
-    Logger.debug("Handling request line bytes=" .. tostring(#line))
+    -- A web page can reach a local port too. Only a client that could read the
+    -- port file knows this session's token.
+    if type(request) ~= "table" or request.token ~= state.token then
+        Logger.warn("Refused a request without this session's token")
+        sendResponse({
+            id = type(request) == "table" and request.id or nil,
+            success = false,
+            error = { code = "UNAUTHORIZED", message = "wrong or missing session token" },
+        }, sourceSocket)
+        return true
+    end
+
     LrTasks.startAsyncTask(function()
-        local response = CommandRouter.dispatch(request)
-        sendResponse(response, sourceSocket)
+        sendResponse(CommandRouter.dispatch(request), sourceSocket)
     end)
+    return true
 end
 
 local function processChunk(chunk, sourceSocket)
@@ -208,7 +224,6 @@ local function processChunk(chunk, sourceSocket)
     end
 
     state.receiveBuffer = state.receiveBuffer .. chunk
-    local consumedByNewline = false
 
     while true do
         local nl = string.find(state.receiveBuffer, "\n", 1, true)
@@ -219,33 +234,35 @@ local function processChunk(chunk, sourceSocket)
         local line = string.sub(state.receiveBuffer, 1, nl - 1)
         state.receiveBuffer = string.sub(state.receiveBuffer, nl + 1)
 
-        handleMessageLine(line, sourceSocket)
-        consumedByNewline = true
+        local handled, problem = handleMessageLine(line, sourceSocket)
+        if not handled then
+            Logger.error("Invalid JSON request: " .. problem)
+        end
     end
 
-    -- LrSocket receive callbacks can be message-framed already and may not
-    -- include newline delimiters. If no delimiter was found, treat the chunk
-    -- as a complete request payload.
-    if (not consumedByNewline) and state.receiveBuffer ~= "" then
-        handleMessageLine(state.receiveBuffer, sourceSocket)
+    -- LrSocket may deliver a whole request without its newline, or only the
+    -- first part of a long one. Keep the part until the rest arrives.
+    if state.receiveBuffer ~= "" and handleMessageLine(state.receiveBuffer, sourceSocket) then
+        state.receiveBuffer = ""
+    elseif #state.receiveBuffer > MAX_REQUEST_BYTES then
+        Logger.error("Dropped an unfinished request over " .. MAX_REQUEST_BYTES .. " bytes")
         state.receiveBuffer = ""
     end
 end
 
--- NEW: Deferred restart helper
 local function scheduleRestart()
     if state.needsRestart then
-        return  -- Already scheduled
+        return
     end
 
     state.needsRestart = true
     Logger.info("Scheduling bridge restart...")
 
     LrTasks.startAsyncTask(function()
-        LrTasks.sleep(1.0)  -- Brief delay to allow cleanup
+        LrTasks.sleep(1.0)
 
         if not state.needsRestart then
-            return  -- Cancelled
+            return
         end
 
         Logger.info("Executing deferred bridge restart")
@@ -268,10 +285,17 @@ function SocketBridge.start()
     state.receiverPort = nil
     state.senderConnected = false
     state.receiverConnected = false
-    state.needsRestart = false  -- Clear restart flag
+    state.needsRestart = false
     state.startedAt = os.time()
     math.randomseed(state.startedAt)
     state.sessionId = tostring(state.startedAt) .. "-" .. tostring(math.random(100000, 999999))
+    state.token = LrUUID.generateUUID()
+    local session = state.token
+    -- Callbacks of a socket from a previous session can still fire. They must
+    -- not restart the current one.
+    local function isCurrent()
+        return state.running and state.token == session
+    end
     cleanupPortFile()
 
     Logger.info("Starting Lightroom MCP socket bridge")
@@ -302,8 +326,9 @@ function SocketBridge.start()
                     state.senderConnectedAt = nil
                     Logger.warn("Sender socket closed")
 
-                    -- FIXED: Schedule full restart instead of reconnect
-                    if state.running then
+                    -- A full restart: reconnect alone does not reliably bring
+                    -- both sockets back.
+                    if isCurrent() then
                         scheduleRestart()
                     end
                 end,
@@ -311,13 +336,13 @@ function SocketBridge.start()
                 onError = function(socket, err)
                     if err ~= "timeout" then
                         Logger.error("Sender socket error: " .. tostring(err))
-                        if state.running then
+                        if isCurrent() then
                             scheduleRestart()
                         end
                     else
                         Logger.debug("Sender socket timeout")
                         -- Timeout means no client connected yet; keep listening.
-                        if state.running then
+                        if isCurrent() then
                             socket:reconnect()
                         end
                     end
@@ -351,9 +376,7 @@ function SocketBridge.start()
                     state.receiverConnected = false
                     Logger.warn("Receiver socket closed")
 
-                    -- Schedule full restart instead of reconnect (reconnect
-                    -- alone does not reliably re-establish both sockets).
-                    if state.running then
+                    if isCurrent() then
                         scheduleRestart()
                     end
                 end,
@@ -361,35 +384,24 @@ function SocketBridge.start()
                 onError = function(socket, err)
                     if err ~= "timeout" then
                         Logger.error("Receiver socket error: " .. tostring(err))
-                        if state.running then
+                        if isCurrent() then
                             scheduleRestart()
                         end
                     else
                         Logger.debug("Receiver socket timeout")
                         -- Timeout means no client connected yet; keep listening.
-                        if state.running then
+                        if isCurrent() then
                             socket:reconnect()
                         end
                     end
                 end,
             }
 
-            while state.running do
+            while isCurrent() do
                 LrTasks.sleep(0.2)
             end
 
-            if state.senderSocket then
-                pcall(function()
-                    state.senderSocket:close()
-                end)
-            end
-            if state.receiverSocket then
-                pcall(function()
-                    state.receiverSocket:close()
-                end)
-            end
-
-            cleanupPortFile()
+            -- stop() closed the sockets and removed the port file.
             Logger.info("Socket bridge async loop ended")
         end)
     end)
@@ -402,7 +414,7 @@ function SocketBridge.stop()
 
     Logger.info("Stopping Lightroom MCP socket bridge")
     state.running = false
-    state.needsRestart = false  -- Cancel any pending restart
+    state.needsRestart = false
 
     if state.senderSocket then
         pcall(function()
@@ -427,7 +439,7 @@ function SocketBridge.status()
         sender_port = state.senderPort,
         receiver_port = state.receiverPort,
         port_file = PORT_FILE,
-        needs_restart = state.needsRestart,  -- NEW: Include restart flag
+        needs_restart = state.needsRestart,
     }
 end
 

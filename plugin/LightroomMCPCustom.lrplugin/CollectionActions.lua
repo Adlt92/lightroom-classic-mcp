@@ -1,195 +1,187 @@
 local LrTasks = import "LrTasks"
 
 local ActionUtils = require "ActionUtils"
+local SearchQuery = require "SearchQuery"
 
 local CollectionActions = {}
 
-local function collectionToSummary(collection)
-    local ok, result = pcall(function()
+local fail = ActionUtils.fail
+
+local MAX_DEPTH = 10
+
+local function describe(collection)
+    local ok, result = LrTasks.pcall(function()
         return {
             local_id = collection.localIdentifier,
             name = collection:getName(),
             is_smart = collection:isSmartCollection(),
-            photo_count = collection:getPhotos() and #collection:getPhotos() or 0,
+            photo_count = #(collection:getPhotos() or {}),
         }
     end)
     if ok then
         return result
     end
-    return {
-        local_id = collection.localIdentifier,
-        name = "(error reading collection)",
-    }
+    return { local_id = collection.localIdentifier, name = "(error reading collection)" }
 end
 
-local function collectChildCollections(parent, depth)
-    depth = depth or 0
-    if depth > 10 then
-        return {}
+local function walk(parent, depth, out)
+    if depth > MAX_DEPTH then
+        return out
     end
-
-    local out = {}
-
-    local okCollections, collections = pcall(function()
-        return parent:getChildCollections()
-    end)
-    if okCollections and collections then
-        for _, collection in ipairs(collections) do
-            local summary = collectionToSummary(collection)
-            summary.type = "collection"
-            summary.depth = depth
-            out[#out + 1] = summary
-        end
+    for _, collection in ipairs(parent:getChildCollections() or {}) do
+        local entry = describe(collection)
+        entry.type = "collection"
+        entry.depth = depth
+        out[#out + 1] = entry
     end
-
-    local okSets, sets = pcall(function()
-        return parent:getChildCollectionSets()
-    end)
-    if okSets and sets then
-        for _, collectionSet in ipairs(sets) do
-            local setEntry = {
-                local_id = collectionSet.localIdentifier,
-                name = collectionSet:getName(),
-                type = "collection_set",
-                depth = depth,
-            }
-            out[#out + 1] = setEntry
-
-            local children = collectChildCollections(collectionSet, depth + 1)
-            for _, child in ipairs(children) do
-                out[#out + 1] = child
-            end
-        end
+    for _, set in ipairs(parent:getChildCollectionSets() or {}) do
+        out[#out + 1] = {
+            local_id = set.localIdentifier,
+            name = set:getName(),
+            type = "collection_set",
+            depth = depth,
+        }
+        walk(set, depth + 1, out)
     end
-
     return out
 end
 
-function CollectionActions.listCollections(params)
-    local catalog = ActionUtils.getCatalog()
-    local items = {}
+-- getCollectionByLocalIdentifier finds collections and collection sets alike.
+local function find(id, wantedType)
+    local number = tonumber(id)
+    if not number then
+        fail("A collection ID must be a number, got " .. tostring(id))
+    end
+    local collection = ActionUtils.getCatalog():getCollectionByLocalIdentifier(number)
+    if not collection then
+        fail("Collection not found: " .. number)
+    end
+    local kind = collection:type()
+    if wantedType and kind ~= wantedType then
+        fail("ID " .. number .. " is a " .. tostring(kind) .. ", not a " .. wantedType .. ".")
+    end
+    return collection
+end
 
-    catalog:withReadAccessDo(function()
-        items = collectChildCollections(catalog, 0)
+local function parentOf(params)
+    if params.parent_id == nil then
+        return nil
+    end
+    return find(params.parent_id, "LrCollectionSet")
+end
+
+function CollectionActions.listCollections(_)
+    local items = walk(ActionUtils.getCatalog(), 0, {})
+    return { count = #items, collections = items, catalog = ActionUtils.catalogPath() }
+end
+
+function CollectionActions.getPhotos(params)
+    local collection = find(params.collection_id, "LrCollection")
+    local page = ActionUtils.page(collection:getPhotos() or {}, params, 100)
+    page.collection = describe(collection)
+    return page
+end
+
+-- A new collection only becomes readable once the write gate has closed.
+local function create(actionName, make)
+    local collection
+    ActionUtils.write(actionName, function()
+        collection = make(ActionUtils.getCatalog())
     end)
-
-    return {
-        count = #items,
-        collections = items,
-    }
+    if not collection then
+        fail("Lightroom did not create it. One with this name may already exist there.")
+    end
+    return collection
 end
 
 function CollectionActions.createCollection(params)
-    if not params or type(params.name) ~= "string" or params.name == "" then
-        error("name is required")
+    local name = ActionUtils.requireString(params, "name")
+    local parent = parentOf(params)
+    local collection = create("MCP Create Collection", function(catalog)
+        return catalog:createCollection(name, parent, true)
+    end)
+    return { created = true, collection = describe(collection) }
+end
+
+function CollectionActions.createSet(params)
+    local name = ActionUtils.requireString(params, "name")
+    local parent = parentOf(params)
+    local set = create("MCP Create Collection Set", function(catalog)
+        return catalog:createCollectionSet(name, parent, true)
+    end)
+    return { created = true, collection_set = { local_id = set.localIdentifier, name = set:getName() } }
+end
+
+function CollectionActions.createSmart(params)
+    local name = ActionUtils.requireString(params, "name")
+    local query = SearchQuery.build(params.filters or {})
+    if #query == 0 then
+        fail("A smart collection needs at least one filter.")
     end
+    local parent = parentOf(params)
+    local collection = create("MCP Create Smart Collection", function(catalog)
+        return catalog:createSmartCollection(name, query, parent, false)
+    end)
+    return { created = true, collection = describe(collection) }
+end
 
-    local catalog = ActionUtils.getCatalog()
-    local collection = nil
-    local parent = nil
+local function editable(params)
+    local collection = find(params.collection_id, "LrCollection")
+    if collection:isSmartCollection() then
+        fail("\"" .. collection:getName() .. "\" is a smart collection: its rules choose the photos.")
+    end
+    return collection
+end
 
-    catalog:withWriteAccessDo("MCP Create Collection", function()
-        if params.parent_id then
-            local parentId = tonumber(params.parent_id)
-            if parentId then
-                parent = catalog:getCollectionByLocalIdentifier(parentId)
-            end
-        end
-
-        collection = catalog:createCollection(params.name, parent, true)
+local function changeMembers(actionName, params, change, shouldContain)
+    local collection = editable(params)
+    local photos, missing = ActionUtils.resolveTargets(params)
+    ActionUtils.write(actionName, function()
+        change(collection, photos)
     end)
 
-    if not collection then
-        error("Failed to create collection")
+    local inside = {}
+    for _, photo in ipairs(collection:getPhotos() or {}) do
+        inside[photo.localIdentifier] = true
     end
-
-    return {
-        created = true,
-        collection = collectionToSummary(collection),
-    }
+    local changed, unchanged = 0, {}
+    for _, photo in ipairs(photos) do
+        if (inside[photo.localIdentifier] == true) == shouldContain then
+            changed = changed + 1
+        else
+            unchanged[#unchanged + 1] = photo.localIdentifier
+        end
+    end
+    return collection, changed, unchanged, missing
 end
 
 function CollectionActions.addToCollection(params)
-    if not params or not params.collection_id then
-        error("collection_id is required")
-    end
-
-    local catalog = ActionUtils.getCatalog()
-    local photos = ActionUtils.resolvePhotos(params)
-    if not photos or #photos == 0 then
-        error("No target photos found")
-    end
-
-    local added = 0
-
-    catalog:withWriteAccessDo("MCP Add to Collection", function()
-        local collectionId = tonumber(params.collection_id)
-        local collection = catalog:getCollectionByLocalIdentifier(collectionId)
-        if not collection then
-            error("Collection not found: " .. tostring(collectionId))
-        end
-
-        collection:addPhotos(photos)
-        added = #photos
-    end)
-
-    return {
-        collection_id = tonumber(params.collection_id),
-        added = added,
-    }
+    local collection, added, failed, missing = changeMembers("MCP Add to Collection", params,
+        function(target, photos) target:addPhotos(photos) end, true)
+    return { collection = describe(collection), added = added, not_added = failed, missing_ids = missing }
 end
 
 function CollectionActions.removeFromCollection(params)
-    if not params or not params.collection_id then
-        error("collection_id is required")
-    end
-
-    local catalog = ActionUtils.getCatalog()
-    local photos = ActionUtils.resolvePhotos(params)
-    if not photos or #photos == 0 then
-        error("No target photos found")
-    end
-
-    local removed = 0
-
-    catalog:withWriteAccessDo("MCP Remove from Collection", function()
-        local collectionId = tonumber(params.collection_id)
-        local collection = catalog:getCollectionByLocalIdentifier(collectionId)
-        if not collection then
-            error("Collection not found: " .. tostring(collectionId))
-        end
-
-        collection:removePhotos(photos)
-        removed = #photos
-    end)
-
-    return {
-        collection_id = tonumber(params.collection_id),
-        removed = removed,
-    }
+    local collection, removed, failed, missing = changeMembers("MCP Remove from Collection", params,
+        function(target, photos) target:removePhotos(photos) end, false)
+    return { collection = describe(collection), removed = removed, not_removed = failed, missing_ids = missing }
 end
 
 function CollectionActions.deleteCollection(params)
-    if not params or not params.collection_id then
-        error("collection_id is required")
-    end
-
-    local catalog = ActionUtils.getCatalog()
-
-    catalog:withWriteAccessDo("MCP Delete Collection", function()
-        local collectionId = tonumber(params.collection_id)
-        local collection = catalog:getCollectionByLocalIdentifier(collectionId)
-        if not collection then
-            error("Collection not found: " .. tostring(collectionId))
+    ActionUtils.requireConfirm(params, "Deleting a collection")
+    local collection = find(params.collection_id)
+    local name = collection:getName()
+    local kind = collection:type()
+    if kind == "LrCollectionSet" then
+        local inside = walk(collection, 0, {})
+        if #inside > 0 then
+            fail("\"" .. name .. "\" is a set holding " .. #inside .. " collections. Delete those first.")
         end
-
+    end
+    ActionUtils.write("MCP Delete Collection", function()
         collection:delete()
     end)
-
-    return {
-        collection_id = tonumber(params.collection_id),
-        deleted = true,
-    }
+    return { deleted = true, collection_id = tonumber(params.collection_id), name = name }
 end
 
 return CollectionActions

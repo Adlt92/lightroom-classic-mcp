@@ -1,44 +1,34 @@
 #!/usr/bin/env bash
+# Install the plugin where Lightroom Classic loads plugins by itself.
+#
+# Lightroom's preferences are left alone: they list the user's other plugins.
 set -euo pipefail
 
 PROJECT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 PLUGIN_SRC="$PROJECT_DIR/plugin/LightroomMCPCustom.lrplugin"
 LIGHTROOM_ROOT="${LIGHTROOM_ROOT:-$HOME/Library/Application Support/Adobe/Lightroom}"
-WRITE_PREFS="${LIGHTROOM_WRITE_PREFS:-1}"
+DESTINATION="$LIGHTROOM_ROOT/Modules/LightroomMCPCustom.lrplugin"
 
-DESTINATIONS=(
-  "$LIGHTROOM_ROOT/Modules/LightroomMCPCustom.lrplugin"
+# Copies made by version 0.4.0. Two loaded copies would fight over the bridge.
+OLD_COPIES=(
   "$LIGHTROOM_ROOT/Modules/LightroomMCPCustom.lrdevplugin"
   "$LIGHTROOM_ROOT/Plugins/LightroomMCPCustom.lrplugin"
 )
 
-for dst in "${DESTINATIONS[@]}"; do
-  mkdir -p "$(dirname "$dst")"
-  rm -rf "$dst"
-  cp -R "$PLUGIN_SRC" "$dst"
-  echo "Installed plugin to: $dst"
+# Copy first, then swap, so a failed copy leaves the installed plugin as it was.
+mkdir -p "$(dirname "$DESTINATION")"
+STAGING="$DESTINATION.installing"
+rm -rf "$STAGING"
+cp -R "$PLUGIN_SRC" "$STAGING"
+rm -rf "$DESTINATION"
+mv "$STAGING" "$DESTINATION"
+echo "Installed plugin to: $DESTINATION"
+
+for copy in "${OLD_COPIES[@]}"; do
+  if [[ -d "$copy" ]]; then
+    rm -rf "$copy"
+    echo "Removed old copy: $copy"
+  fi
 done
 
-PREFERRED_PATH="$LIGHTROOM_ROOT/Modules/LightroomMCPCustom.lrdevplugin"
-if [[ "$WRITE_PREFS" == "1" ]]; then
-  PREF_VALUE=$(cat <<EOF
-t = {
-	["$PREFERRED_PATH"] = true,
-}
-EOF
-  )
-  defaults write com.adobe.LightroomClassicCC7 AgSdkPluginLoader_installedPluginPaths -string "$PREF_VALUE"
-
-  DISABLED_PREF_VALUE=$(cat <<'EOF'
-t = {
-}
-EOF
-  )
-  defaults write com.adobe.LightroomClassicCC7 AgSdkPluginLoader_disabledPluginPaths -string "$DISABLED_PREF_VALUE"
-  echo "Updated Lightroom plugin loader prefs with: $PREFERRED_PATH"
-else
-  echo "Skipped Lightroom plugin loader preference update."
-fi
-
-echo "If bridge still does not start, open Lightroom Plug-in Manager and add:"
-echo "  $PREFERRED_PATH"
+echo "Quit and reopen Lightroom Classic to load it."

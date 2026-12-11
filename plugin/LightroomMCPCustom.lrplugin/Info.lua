@@ -1,6 +1,6 @@
 return {
-    LrSdkVersion = 6.0,
-    LrSdkMinimumVersion = 6.0,
+    LrSdkVersion = 15.0,
+    LrSdkMinimumVersion = 13.3,
 
     LrToolkitIdentifier = "com.axiom.lightroom.mcp.custom",
     LrPluginName = "Lightroom MCP Custom",
@@ -29,5 +29,5 @@ return {
         },
     },
 
-    VERSION = { major = 0, minor = 4, revision = 0, build = 0 },
+    VERSION = { major = 0, minor = 5, revision = 0, build = 0 },
 }

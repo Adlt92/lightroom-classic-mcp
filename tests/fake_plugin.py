@@ -16,7 +16,11 @@ class FakePlugin:
         self.port_file = port_file
         self.handler = handler
         self.requests: list[dict[str, Any]] = []
+        self.pings = 0
         self.port_extra: dict[str, Any] = {}
+        self.catalog = "/catalogs/2026.lrcat"
+        # Like Lightroom busy with another client: connects, never answers.
+        self.silent = False
         self._writers: list[asyncio.StreamWriter] = []
 
     @property
@@ -55,10 +59,23 @@ class FakePlugin:
     async def _on_receive(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         while line := await reader.readline():
             request = json.loads(line)
+            if self.silent:
+                continue
+            if request["command"] == "system.ping":
+                # The bridge checks every new connection with a ping.
+                self.pings += 1
+                self._reply(request, {"pong": True})
+                continue
             self.requests.append(request)
             result = self.handler(request)
             if result is NO_REPLY or not self._writers:
                 continue
-            reply = {"id": request["id"], "success": True, "result": result}
-            self._writers[-1].write((json.dumps(reply) + "\n").encode())
+            self._reply(request, result)
         writer.close()
+
+    def _reply(self, request: dict[str, Any], result: Any) -> None:
+        reply = {"id": request["id"], "success": True, "result": result, "catalog": self.catalog}
+        if "token" in self.port_extra and request.get("token") != self.port_extra["token"]:
+            error = {"code": "UNAUTHORIZED", "message": "wrong token"}
+            reply = {"id": request["id"], "success": False, "error": error}
+        self._writers[-1].write((json.dumps(reply) + "\n").encode())

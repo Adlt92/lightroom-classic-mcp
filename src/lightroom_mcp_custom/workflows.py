@@ -12,12 +12,6 @@ DEVELOP_GROUPS: Final[dict[str, tuple[str, ...]]] = {
         "Shadows",
         "Whites",
         "Blacks",
-        "Exposure2012",
-        "Contrast2012",
-        "Highlights2012",
-        "Shadows2012",
-        "Whites2012",
-        "Blacks2012",
     ),
     "white_balance_color": (
         "WhiteBalance",
@@ -29,7 +23,6 @@ DEVELOP_GROUPS: Final[dict[str, tuple[str, ...]]] = {
     "presence": (
         "Texture",
         "Clarity",
-        "Clarity2012",
         "Dehaze",
     ),
     "tone_curve": (
@@ -40,6 +33,7 @@ DEVELOP_GROUPS: Final[dict[str, tuple[str, ...]]] = {
         "ParametricShadowSplit",
         "ParametricMidtoneSplit",
         "ParametricHighlightSplit",
+        "CurveRefineSaturation",
     ),
     "hsl_hue": (
         "HueAdjustmentRed",
@@ -124,8 +118,8 @@ DEVELOP_GROUPS: Final[dict[str, tuple[str, ...]]] = {
         "GrainFrequency",
     ),
     "optics": (
-        "EnableProfileCorrections",
-        "RemoveChromaticAberration",
+        "LensProfileEnable",
+        "AutoLateralCA",
         "LensManualDistortionAmount",
         "LensProfileDistortionScale",
         "LensProfileVignettingScale",
@@ -147,6 +141,7 @@ DEVELOP_GROUPS: Final[dict[str, tuple[str, ...]]] = {
         "PerspectiveUpright",
         "PerspectiveX",
         "PerspectiveY",
+        "ReshapeAmount",
     ),
     "crop": (
         "CropTop",
@@ -164,18 +159,25 @@ DEVELOP_GROUPS: Final[dict[str, tuple[str, ...]]] = {
         "BlueHue",
         "BlueSaturation",
     ),
-    "ai_lens_blur": (
-        "LensBlurActive",
-        "LensBlurAmount",
-        "LensBlurHighlightsBoost",
-        "LensBlurFocalRange",
-        "LensBlurCatEye",
+    "glow": (
+        "Glow",
+        "GlowStyle",
+        "GlowRange",
+        "GlowSpread",
+        "GlowWarmth",
+        "GlowDirection",
+        "GlowDirectionalSoftness",
     ),
-    "auto_flags": (
-        "AutoExposure",
-        "AutoContrast",
-        "AutoShadows",
-        "AutoBrightness",
+    "hdr": (
+        "HDREditMode",
+        "HDRMaxValue",
+        "SDRBlend",
+        "SDRBrightness",
+        "SDRContrast",
+        "SDRClarity",
+        "SDRHighlights",
+        "SDRShadows",
+        "SDRWhites",
     ),
 }
 
@@ -190,8 +192,6 @@ GROUP_ALIASES: Final[dict[str, str]] = {
     "effects": "effects_grain_vignette",
     "lens": "optics",
     "geometry": "transform",
-    "blur": "ai_lens_blur",
-    "auto": "auto_flags",
 }
 
 DEVELOP_PRESETS: Final[dict[str, dict[str, Any]]] = {
@@ -204,8 +204,8 @@ DEVELOP_PRESETS: Final[dict[str, dict[str, Any]]] = {
         "Vibrance": 8,
         "Sharpness": 40,
         "LuminanceSmoothing": 15,
-        "EnableProfileCorrections": True,
-        "RemoveChromaticAberration": True,
+        "LensProfileEnable": True,
+        "AutoLateralCA": True,
     },
     "landscape_pop": {
         "Exposure": 0.15,
@@ -219,8 +219,8 @@ DEVELOP_PRESETS: Final[dict[str, dict[str, Any]]] = {
         "Dehaze": 15,
         "Vibrance": 22,
         "Saturation": 5,
-        "EnableProfileCorrections": True,
-        "RemoveChromaticAberration": True,
+        "LensProfileEnable": True,
+        "AutoLateralCA": True,
     },
     "night_recovery": {
         "Exposure": 0.5,
@@ -273,8 +273,8 @@ DEVELOP_PRESETS: Final[dict[str, dict[str, Any]]] = {
         "Clarity": 8,
         "Dehaze": 4,
         "Sharpness": 55,
-        "EnableProfileCorrections": True,
-        "RemoveChromaticAberration": True,
+        "LensProfileEnable": True,
+        "AutoLateralCA": True,
     },
 }
 
@@ -408,3 +408,35 @@ def list_preset_descriptions() -> list[dict[str, Any]]:
             }
         )
     return out
+
+
+# Names kept simple for callers -> keys Lightroom stores on recent photos.
+_STORED_KEYS: Final[dict[str, str]] = {
+    "Exposure": "Exposure2012",
+    "Contrast": "Contrast2012",
+    "Highlights": "Highlights2012",
+    "Shadows": "Shadows2012",
+    "Whites": "Whites2012",
+    "Blacks": "Blacks2012",
+    "Clarity": "Clarity2012",
+    "ColorGradeShadowHue": "SplitToningShadowHue",
+    "ColorGradeShadowSat": "SplitToningShadowSaturation",
+    "ColorGradeHighlightHue": "SplitToningHighlightHue",
+    "ColorGradeHighlightSat": "SplitToningHighlightSaturation",
+}
+
+
+def read_setting(settings: dict[str, Any], parameter: str) -> Any:
+    """Return the value behind a simple name, or None when the photo has none.
+
+    Photos in process version 2012 or later still carry the old keys, with
+    values that no slider shows.
+    """
+    try:
+        modern = float(settings.get("ProcessVersion", 15)) >= 6
+    except (TypeError, ValueError):
+        modern = True
+    stored = _STORED_KEYS.get(parameter)
+    if stored and (modern or not stored.endswith("2012")) and stored in settings:
+        return settings[stored]
+    return settings.get(parameter)

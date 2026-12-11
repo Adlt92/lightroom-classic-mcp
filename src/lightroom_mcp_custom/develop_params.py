@@ -13,8 +13,9 @@ from __future__ import annotations
 from typing import Final
 
 PARAM_RANGES: Final[dict[str, tuple[float, float]]] = {
-    # Basic
-    "Temperature": (2000.0, 50000.0),
+    # Basic. Kelvin for raw files (1500 to 50000), but -100 to 100 for JPEG, TIFF
+    # and PNG: the same name covers both.
+    "Temperature": (-100.0, 50000.0),
     "Tint": (-150.0, 150.0),
     "Exposure": (-5.0, 5.0),
     "Contrast": (-100.0, 100.0),
@@ -46,9 +47,10 @@ PARAM_RANGES: Final[dict[str, tuple[float, float]]] = {
     "ParametricLights": (-100.0, 100.0),
     "ParametricShadows": (-100.0, 100.0),
     "ParametricHighlights": (-100.0, 100.0),
-    "ParametricShadowSplit": (5.0, 95.0),
-    "ParametricMidtoneSplit": (5.0, 95.0),
-    "ParametricHighlightSplit": (5.0, 95.0),
+    "ParametricShadowSplit": (10.0, 70.0),
+    "ParametricMidtoneSplit": (20.0, 80.0),
+    "ParametricHighlightSplit": (30.0, 90.0),
+    "CurveRefineSaturation": (0.0, 100.0),
     # HSL hue
     "HueAdjustmentRed": (-100.0, 100.0),
     "HueAdjustmentOrange": (-100.0, 100.0),
@@ -104,11 +106,6 @@ PARAM_RANGES: Final[dict[str, tuple[float, float]]] = {
     "ColorGradeShadowLum": (-100.0, 100.0),
     "ColorGradeHighlightLum": (-100.0, 100.0),
     "ColorGradeBlending": (0.0, 100.0),
-    # Lens blur (newer Lightroom Classic versions)
-    "LensBlurAmount": (0.0, 100.0),
-    "LensBlurHighlightsBoost": (0.0, 100.0),
-    "LensBlurFocalRange": (0.0, 100.0),
-    "LensBlurCatEye": (0.0, 100.0),
     # Detail
     "Sharpness": (0.0, 150.0),
     "SharpenRadius": (0.5, 3.0),
@@ -129,18 +126,38 @@ PARAM_RANGES: Final[dict[str, tuple[float, float]]] = {
     "GrainAmount": (0.0, 100.0),
     "GrainSize": (0.0, 100.0),
     "GrainFrequency": (0.0, 100.0),
+    "PostCropVignetteStyle": (1.0, 3.0),
+    # Glow (Lightroom Classic 16)
+    "Glow": (0.0, 100.0),
+    "GlowStyle": (0.0, 4.0),
+    "GlowRange": (0.0, 100.0),
+    "GlowSpread": (0.0, 100.0),
+    "GlowWarmth": (-100.0, 100.0),
+    "GlowDirection": (-180.0, 180.0),
+    "GlowDirectionalSoftness": (0.0, 100.0),
+    # HDR editing, and its rendering on screens without HDR
+    "HDRMaxValue": (1.0, 8.0),
+    "SDRBlend": (-100.0, 100.0),
+    "SDRBrightness": (-100.0, 100.0),
+    "SDRClarity": (-100.0, 100.0),
+    "SDRContrast": (-100.0, 100.0),
+    "SDRHighlights": (-100.0, 100.0),
+    "SDRShadows": (-100.0, 100.0),
+    "SDRWhites": (-100.0, 100.0),
     # Lens / transform / calibration
     "LensManualDistortionAmount": (-100.0, 100.0),
     "LensProfileDistortionScale": (0.0, 200.0),
     "LensProfileVignettingScale": (0.0, 200.0),
     "DefringePurpleAmount": (0.0, 20.0),
-    "DefringePurpleHueLo": (30.0, 70.0),
-    "DefringePurpleHueHi": (40.0, 100.0),
+    "DefringePurpleHueLo": (0.0, 90.0),
+    "DefringePurpleHueHi": (10.0, 100.0),
     "DefringeGreenAmount": (0.0, 20.0),
-    "DefringeGreenHueLo": (0.0, 60.0),
-    "DefringeGreenHueHi": (30.0, 100.0),
+    "DefringeGreenHueLo": (0.0, 90.0),
+    "DefringeGreenHueHi": (10.0, 100.0),
     "VignetteAmount": (-100.0, 100.0),
     "VignetteMidpoint": (0.0, 100.0),
+    # "Projection" in the Transform panel (Lightroom Classic 16)
+    "ReshapeAmount": (0.0, 100.0),
     "PerspectiveVertical": (-100.0, 100.0),
     "PerspectiveHorizontal": (-100.0, 100.0),
     "PerspectiveRotate": (-10.0, 10.0),
@@ -168,7 +185,17 @@ BOOL_PARAMS: Final[set[str]] = {
     "EnableProfileCorrections",
     "RemoveChromaticAberration",
     "ConvertToGrayscale",
+    "HDREditMode",
+}
+
+# Lens Blur is one compound setting. Lightroom accepts these names and ignores
+# them, so they go through the set_lens_blur tool instead.
+LENS_BLUR_PARAMS: Final[set[str]] = {
     "LensBlurActive",
+    "LensBlurAmount",
+    "LensBlurHighlightsBoost",
+    "LensBlurFocalRange",
+    "LensBlurCatEye",
 }
 
 ENUM_PARAMS: Final[dict[str, set[str]]] = {
@@ -203,25 +230,27 @@ PASSTHROUGH_PARAMS: Final[set[str]] = {
 }
 
 LOCAL_PARAMS: Final[dict[str, tuple[float, float]]] = {
-    "local_Exposure": (-5.0, 5.0),
+    "local_Exposure": (-4.0, 4.0),
     "local_Contrast": (-100.0, 100.0),
     "local_Highlights": (-100.0, 100.0),
     "local_Shadows": (-100.0, 100.0),
     "local_Whites": (-100.0, 100.0),
     "local_Blacks": (-100.0, 100.0),
+    "local_Texture": (-100.0, 100.0),
     "local_Clarity": (-100.0, 100.0),
     "local_Dehaze": (-100.0, 100.0),
-    "local_Saturation": (-100.0, 100.0),
-    "local_Vibrance": (-100.0, 100.0),
     "local_Temperature": (-100.0, 100.0),
     "local_Tint": (-100.0, 100.0),
-    "local_Sharpness": (0.0, 100.0),
-    "local_LuminanceNoise": (0.0, 100.0),
-    "local_Moire": (0.0, 100.0),
-    "local_Defringe": (0.0, 100.0),
+    "local_Hue": (-100.0, 100.0),
+    "local_Saturation": (-100.0, 100.0),
     "local_ToningHue": (0.0, 360.0),
     "local_ToningSaturation": (0.0, 100.0),
-    "local_Texture": (-100.0, 100.0),
+    "local_Sharpness": (-100.0, 100.0),
+    "local_LuminanceNoise": (-100.0, 100.0),
+    "local_Moire": (-100.0, 100.0),
+    "local_Defringe": (-100.0, 100.0),
+    "local_Grain": (-100.0, 100.0),
+    "local_RefineSaturation": (-100.0, 100.0),
 }
 
 KNOWN_PARAMS: Final[frozenset[str]] = frozenset(
