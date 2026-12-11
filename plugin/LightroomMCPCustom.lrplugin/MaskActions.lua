@@ -77,16 +77,25 @@ local function readMasks()
     return masks
 end
 
--- Right after a photo opens, Lightroom can list no masks yet although the
--- photo has some.
+-- Right after a photo opens, or after a detection that found nothing, Lightroom
+-- can list no masks although the photo has some.
 local function readSettledMasks(photo)
     local saved = (photo:getDevelopSettings() or {}).MaskGroupBasedCorrections
     local expected = type(saved) == "table" and #saved or 0
     local masks = readMasks()
-    waitFor(function()
+    local function listed()
         masks = readMasks()
         return #masks > 0 or expected == 0
-    end, MASK_READ_SECONDS)
+    end
+    if not waitFor(listed, MASK_READ_SECONDS) then
+        -- Opening the panel makes Lightroom read them again.
+        LrDevelopController.selectTool("loupe")
+        LrDevelopController.selectTool("masking")
+        if not waitFor(listed, MASK_READ_SECONDS) then
+            fail("Photo " .. photo.localIdentifier .. " has " .. expected .. " saved mask(s), but Lightroom does not "
+                .. "list them yet. Nothing was changed. Check Lightroom for an open alert, then try again.")
+        end
+    end
     return masks
 end
 

@@ -516,3 +516,10 @@ def test_accents_and_emoji_survive(lr: LuaPlugin) -> None:
 def test_json_never_loses_a_whole_reply(lr: LuaPlugin) -> None:
     encoded = lr.get('require("JSON").encode({n = 0/0, f = print, [5] = 1})')
     assert json.loads(encoded)["n"] is None
+
+
+def test_masks_lightroom_forgot_to_list_are_read_again(lr: LuaPlugin) -> None:
+    lr.select(1)
+    lr.call("masks.create_ai_mask", {"mask_type": "sky"})
+    lr.run("world.photos[1].settings.MaskGroupBasedCorrections = { {} }; world.masksHidden = true")
+    assert lr.call("masks.list")["count"] == 1

@@ -109,9 +109,8 @@ end
 -- ── Reflections ───────────────────────────────────────────────────
 
 -- Reflections and people belong to the Remove tool, and only answer while it is open.
-local REMOVE_TOOL = "dust"
-local function openRemoveTool()
-    LrDevelopController.selectTool(REMOVE_TOOL)
+local function openRemoveTool(feature)
+    LrDevelopController.goToRemove(nil, feature)
     LrTasks.sleep(0.5)
 end
 
@@ -131,16 +130,16 @@ function EnhanceActions.setReflectionRemoval(params)
 
     local photo = ActionUtils.resolveOne(params)
     local result = DevelopSession.forEach("reflection_removal", { photo }, BUDGET_SECONDS, function()
-        openRemoveTool()
+        openRemoveTool("reflectionRemoval")
         local function state()
             local ok, current = LrTasks.pcall(LrDevelopController.getReflectionRemovalPanelState)
             return ok and type(current) == "table" and current or {}
         end
         waitFor(function() return next(state()) ~= nil end, PANEL_SECONDS)
-        if state().dereflectSupported == false then
+        if state().isSupported == false then
             return { status = "failed", reason = "Lightroom cannot remove reflections from this photo" }
         end
-        local active = state().dereflectState == true
+        local active = state().checkboxState == true
         if active ~= enabled then
             LrDevelopController.toggleReflectionRemoval(enabled and amount or nil, enabled and (params.quality or "standard") or nil)
         elseif enabled then
@@ -153,10 +152,15 @@ function EnhanceActions.setReflectionRemoval(params)
         end
         local confirmed = waitFor(function()
             DevelopSession.assertActive(photo)
-            return (state().dereflectState == true) == enabled
+            return (state().checkboxState == true) == enabled
         end, DETECT_SECONDS)
         if not confirmed then
-            return { status = "failed", reason = "Lightroom did not report the change", panel = simple(state()) }
+            return {
+                status = "failed",
+                reason = enabled and "Lightroom left reflection removal off. It may have found no reflection in this photo."
+                    or "Lightroom left reflection removal on.",
+                panel = simple(state()),
+            }
         end
         return { status = "applied", panel = simple(state()) }
     end)
@@ -181,7 +185,7 @@ function EnhanceActions.removePeople(params)
     end
     local photo = ActionUtils.resolveOne(params)
     local result = DevelopSession.forEach("remove_people", { photo }, BUDGET_SECONDS, function()
-        openRemoveTool()
+        openRemoveTool("distractingPeopleRemoval")
         local before = filterState(photo)
         LrDevelopController.detectDistractingPeople()
         waitFor(function()

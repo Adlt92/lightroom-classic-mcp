@@ -245,8 +245,12 @@ function controller.resetAllDevelopAdjustments()
     world.active.settings.Exposure2012 = 0
 end
 function controller.stopTracking() end
-function controller.selectTool(name) world.tool = name end
-function controller.getAllMasks() inDevelop(); return copy(world.masks) end
+function controller.selectTool(name)
+    world.tool = name
+    if name == "masking" then world.masksHidden = nil end
+end
+function controller.goToRemove(_, feature) world.tool, world.feature = "dust", feature end
+function controller.getAllMasks() inDevelop(); if world.masksHidden then return {} end return copy(world.masks) end
 function controller.getSelectedMask() return world.selectedMask end
 function controller.selectMask(id) assert(type(id) == "string", "mask id must be a string"); if world.tool == "masking" then world.selectedMask = id end end
 function controller.createNewMask(kind, subtype)
@@ -274,7 +278,10 @@ function controller.invertMask(id)
 end
 function controller.setValue(name, value) if name ~= world.stubborn then world.values[name] = value end end
 function controller.getValue(name) return world.values[name] or 0 end
-function controller.detectDistractingPeople() world.detected = true end
+function controller.detectDistractingPeople()
+    assert(world.feature == "distractingPeopleRemoval", "only when Remove-tool is opened in Develop module")
+    world.detected = true
+end
 function controller.applyRemovalOnDetectedDistractingPeople() world.peopleRemoved = true end
 function controller.getEnhancePanelState() return { denoiseEnabled = true } end
 function controller.setEnhance(name, value, amount)
@@ -282,7 +289,8 @@ function controller.setEnhance(name, value, amount)
 end
 
 function controller.getReflectionRemovalPanelState()
-    return { dereflectSupported = true, dereflectState = world.dereflect == true, amount = world.dereflectAmount }
+    if world.feature ~= "reflectionRemoval" then return {} end
+    return { isSupported = true, enabled = true, checkboxState = world.dereflect == true, amount = world.dereflectAmount }
 end
 function controller.toggleReflectionRemoval(amount) inDevelop(); world.dereflect = not world.dereflect; world.dereflectAmount = amount end
 function controller.changeReflectionRemovalAmount(amount) world.dereflectAmount = amount end
