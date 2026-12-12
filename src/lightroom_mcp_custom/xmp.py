@@ -154,11 +154,10 @@ def _text(value: Any) -> str:
     return str(value)
 
 
-def write(name: str, group: str, settings: dict[str, Any]) -> tuple[str, str, list[str]]:
-    """Return the content of a preset file, its UUID, and the settings it cannot hold."""
-    identity = uuid.uuid4().hex.upper()
+def write(name: str, group: str, settings: dict[str, Any]) -> tuple[str, list[str]]:
+    """Return the content of a preset file and the settings it cannot hold."""
     attributes = {
-        "PresetType": "Normal", "Cluster": "", "UUID": identity, "SupportsAmount2": True,
+        "PresetType": "Normal", "Cluster": "", "UUID": uuid.uuid4().hex.upper(), "SupportsAmount2": True,
         "SupportsAmount": True, "SupportsColor": True, "SupportsMonochrome": True,
         "SupportsHighDynamicRange": True, "SupportsNormalDynamicRange": True,
         "SupportsSceneReferred": True, "SupportsOutputReferred": True,
@@ -201,7 +200,7 @@ def write(name: str, group: str, settings: dict[str, Any]) -> tuple[str, str, li
         f"{body}>{titled('Name', name)}{titled('Group', group)}{''.join(blocks)}\n"
         "  </rdf:Description>\n </rdf:RDF>\n</x:xmpmeta>\n"
     )
-    return content, identity, left_out
+    return content, left_out
 
 
 def free_path(folder: Path, name: str) -> Path:

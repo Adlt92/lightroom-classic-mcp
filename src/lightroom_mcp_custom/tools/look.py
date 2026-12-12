@@ -432,7 +432,8 @@ async def create_preset_file(
 ) -> dict[str, Any]:
     """Save the look of a photo as an .xmp preset that Lightroom shows in its Presets panel.
 
-    It appears after Lightroom restarts. Leaves out crop, masks and retouching. folder
+    It appears after Lightroom restarts, then list_lightroom_presets gives its UUID, which
+    Lightroom chooses itself. Leaves out crop, masks and retouching. folder
     writes the file elsewhere, to share it. For a preset usable at once, see
     create_lightroom_preset.
     """
@@ -445,7 +446,7 @@ async def create_preset_file(
             "include_white_balance": include_white_balance,
         },
     )
-    content, identity, left_out = xmp.write(text(name, "name"), group, made["settings"])
+    content, left_out = xmp.write(text(name, "name"), group, made["settings"])
     where = Path(folder).expanduser() if folder else xmp.presets_folder()
     if not where.is_absolute():
         raise ValueError("folder must be a full path")
@@ -454,7 +455,6 @@ async def create_preset_file(
     path.write_text(content, encoding="utf-8")
     return {
         "file": str(path),
-        "uuid": identity,
         "settings": len(made["settings"]) - len(left_out),
         "left_out": left_out,
         "restart_needed": folder is None,

@@ -167,7 +167,9 @@ async def test_preset_files(lr: LuaPlugin, monkeypatch: pytest.MonkeyPatch, tmp_
     lr.run("world.photos[1].settings.ToneCurvePV2012 = {0, 10, 255, 245}")
     made = await use("create_preset_file", name="Été & <soir>", local_id=1)
     found = xmp.read(Path(made["file"]))
-    assert found["about"]["Name"] == "Été & <soir>" and found["about"]["UUID"] == made["uuid"]
+    assert found["about"]["Name"] == "Été & <soir>" and found["about"]["UUID"]
+    # Lightroom gives the preset another UUID: this one would not work.
+    assert "uuid" not in made
     assert found["settings"]["Exposure2012"] == 0.35
     assert "CropLeft" not in found["settings"] and "Temperature" not in found["settings"]
     assert "0, 10" in Path(made["file"]).read_text()
