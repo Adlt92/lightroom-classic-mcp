@@ -3,7 +3,7 @@ local LrPathUtils = import "LrPathUtils"
 
 local Config = {
     NAME = "Lightroom MCP Custom",
-    VERSION = "0.5.0",
+    VERSION = "0.6.0",
     PORT_FILE_NAME = "lightroom_mcp_custom_ports.json",
     -- Where 0.4.0 wrote the port file. Anyone on the machine can write to /tmp.
     LEGACY_PORT_FILE = "/tmp/lightroom_mcp_custom_ports.json",

@@ -232,6 +232,7 @@ function catalog:addPhoto(path) return world.addPhoto(500 + #world.photos, { pat
 local controller = {}
 world.controller = controller
 world.masks, world.selectedMask, world.values = {}, nil, {}
+world.ownPresets = {}
 local function inDevelop() assert(world.module == "develop", "not in Develop") end
 function controller.getRange(name) if name == "Exposure" then return -5, 5 end return nil end
 function controller.setAutoTone() inDevelop(); world.active.settings.Exposure2012 = 0.7 end
@@ -304,7 +305,7 @@ function controller.getAllSpots() return { { kind = "heal" }, { kind = "clone" }
 function controller.toggleOverlay() world.overlay = not world.overlay end
 function Photo:applyDevelopPreset(preset, plugin, amount, updateAI)
     self:requireGate()
-    self.preset = { name = preset:getName(), amount = amount, updateAI = updateAI }
+    self.preset = { name = preset:getName(), plugin = plugin, amount = amount, updateAI = updateAI }
 end
 function Photo:updateAISettings() self:requireGate(); self.aiUpdated = true end
 
@@ -322,6 +323,15 @@ world.sdk = {
             local preset = { getName = function() return "Preset" end, getUuid = function() return "P1" end }
             return { { getName = function() return "Folder" end, getDevelopPresets = function() return { preset } end } }
         end,
+        getDevelopPresetsForPlugin = function() return world.ownPresets end,
+        addDevelopPresetForPlugin = function(_, name, settings)
+            local uuid = "OWN" .. (#world.ownPresets + 1)
+            local preset = { getName = function() return name end, getUuid = function() return uuid end,
+                getFile = function() return "/presets/" .. uuid .. ".lrtemplate" end,
+                getSetting = function() return copy(settings) end }
+            table.insert(world.ownPresets, preset)
+            return preset
+        end,
     },
     LrTasks = { pcall = pcall, sleep = tick, yield = function() end, startAsyncTask = function(fn) fn() end },
     LrDate = { currentTime = function() return world.clock end },
@@ -330,6 +340,10 @@ world.sdk = {
     LrApplicationView = {
         getCurrentModuleName = function() return world.module end,
         switchToModule = function(name) world.module = name end,
+    },
+    LrSlideshow = {
+        startSlideshow = function() world.playing = true end,
+        stopSlideshow = function() world.playing = false end,
     },
     LrSelection = { selectNone = function() world.selection = {}; world.active = nil end },
     LrPathUtils = {

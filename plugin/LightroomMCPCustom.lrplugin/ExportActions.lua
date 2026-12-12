@@ -55,14 +55,36 @@ local function refuseOriginalFolders(photos, destination, overwrite)
     end
 end
 
+-- What a saved export preset may decide. Where files go, what happens to existing
+-- ones and what runs afterwards stay with the caller.
+local PRESET_KEYS = {
+    "^LR_format$", "^LR_jpeg_", "^LR_png_", "^LR_tiff_", "^LR_DNG_", "^LR_size_", "^LR_export_colorSpace$",
+    "^LR_export_bitDepth$", "^LR_outputSharpening", "^LR_embeddedMetadataOption$", "^LR_metadata_",
+    "^LR_remove%a+Metadata$", "^LR_useWatermark$", "^LR_watermarking_id$", "^LR_renamingTokensOn$",
+    "^LR_token", "^LR_initialSequenceNumber$", "^LR_extensionCase$",
+}
+
+local function fromPreset(settings)
+    local out = {}
+    for key, value in pairs(type(settings) == "table" and settings or {}) do
+        for _, pattern in ipairs(PRESET_KEYS) do
+            if key:find(pattern) then
+                out[key] = value
+                break
+            end
+        end
+    end
+    return out
+end
+
 function ExportActions.exportPhotos(params)
     local destination = ActionUtils.requireString(params, "destination")
     if LrPathUtils.isRelative(destination) then
         fail("destination must be a full path")
     end
-    local format = choice(params.format, "JPEG", FORMATS, "format")
+    local preset = fromPreset(params.preset_settings)
+    local format = choice(params.format or preset.LR_format, "JPEG", FORMATS, "format")
     local collision = choice(params.on_conflict, "rename", COLLISIONS, "on_conflict")
-    local quality = math.min(100, math.max(1, tonumber(params.quality) or 85))
     local longEdge = tonumber(params.long_edge)
     if params.long_edge ~= nil and (not longEdge or longEdge < 16 or longEdge > 65000) then
         fail("long_edge must be between 16 and 65000 pixels")
@@ -71,15 +93,16 @@ function ExportActions.exportPhotos(params)
     local photos, missing = ActionUtils.resolveTargets(params)
     refuseOriginalFolders(photos, destination, collision == "overwrite")
 
+    local colorSpace = params.color_space and choice(params.color_space, nil, COLOR_SPACES, "color_space")
     local settings = {
         LR_export_destinationType = "specificFolder",
         LR_export_destinationPathPrefix = destination,
         LR_export_useSubfolder = false,
         LR_format = format,
-        LR_jpeg_quality = quality / 100,
+        LR_jpeg_quality = 0.85,
         LR_jpeg_useLimitSize = false,
-        LR_size_doConstrain = longEdge ~= nil,
-        LR_export_colorSpace = choice(params.color_space, "sRGB", COLOR_SPACES, "color_space"),
+        LR_size_doConstrain = false,
+        LR_export_colorSpace = "sRGB",
         LR_export_bitDepth = (format == "TIFF" or format == "PSD") and 16 or 8,
         LR_tiff_compressionMethod = "compressionMethod_LZW",
         LR_collisionHandling = collision,
@@ -89,13 +112,28 @@ function ExportActions.exportPhotos(params)
         LR_metadata_keywordOptions = "lightroomHierarchical",
         LR_embeddedMetadataOption = "all",
         LR_removeFaceMetadata = true,
-        LR_removeLocationMetadata = params.remove_location == true,
-        LR_outputSharpeningOn = params.sharpen ~= false,
+        LR_removeLocationMetadata = false,
+        LR_outputSharpeningOn = true,
         LR_outputSharpeningMedia = "screen",
         LR_outputSharpeningLevel = 2,
         LR_includeVideoFiles = false,
     }
+    for key, value in pairs(preset) do
+        settings[key] = value
+    end
+    settings.LR_format = format
+    settings.LR_export_colorSpace = colorSpace or settings.LR_export_colorSpace
+    if tonumber(params.quality) then
+        settings.LR_jpeg_quality = math.min(100, math.max(1, tonumber(params.quality))) / 100
+    end
+    if params.sharpen ~= nil then
+        settings.LR_outputSharpeningOn = params.sharpen == true
+    end
+    if params.remove_location ~= nil then
+        settings.LR_removeLocationMetadata = params.remove_location == true
+    end
     if longEdge then
+        settings.LR_size_doConstrain = true
         settings.LR_size_resizeType = "longEdge"
         settings.LR_size_units = "pixels"
         settings.LR_size_maxWidth = longEdge

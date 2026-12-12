@@ -323,6 +323,33 @@ def test_export_renames_by_default(lr: LuaPlugin) -> None:
     assert lr.get(settings + "LR_size_maxWidth") == 2048
 
 
+def test_export_preset_never_decides_where_files_go(lr: LuaPlugin) -> None:
+    lr.select(1)
+    preset = {
+        "LR_format": "TIFF",
+        "LR_outputSharpeningMedia": "glossy",
+        "LR_export_colorSpace": "AdobeRGB",
+        "LR_jpeg_quality": 1,
+        "LR_collisionHandling": "overwrite",
+        "LR_export_postProcessing": "launch",
+        "LR_export_destinationPathPrefix": "/photos",
+        "LR_reimportExportedPhoto": True,
+    }
+    params = {"destination": "/out", "preset_settings": preset, "color_space": "sRGB"}
+    assert lr.call("catalog.export_photos", params)["format"] == "TIFF"
+    used = {key: lr.get(f"world.export.exportSettings.{key}") for key in preset}
+    assert used == {
+        "LR_format": "TIFF",
+        "LR_outputSharpeningMedia": "glossy",
+        "LR_export_colorSpace": "sRGB",
+        "LR_jpeg_quality": 1,
+        "LR_collisionHandling": "rename",
+        "LR_export_postProcessing": "doNothing",
+        "LR_export_destinationPathPrefix": "/out",
+        "LR_reimportExportedPhoto": False,
+    }
+
+
 @pytest.mark.parametrize("folder", ["/photos", "/Photos/"])
 def test_export_refuses_the_folder_of_the_originals(lr: LuaPlugin, folder: str) -> None:
     lr.select(1)
@@ -440,6 +467,33 @@ def test_lightroom_preset_amount(lr: LuaPlugin) -> None:
     result = lr.call("develop.apply_lr_preset", {"uuid": preset["uuid"], "amount": 50})
     assert (result["applied"], lr.get("world.photos[1].preset.amount")) == (1, 50)
     assert "No Lightroom preset" in lr.error("develop.apply_lr_preset", {"uuid": "nope"})
+
+
+def test_presets_made_by_the_plugin(lr: LuaPlugin) -> None:
+    lr.select(1)
+    lr.run("world.photos[1].settings.Vibrance = 12; world.photos[1].settings.CropTop = 0.2")
+    made = lr.call("develop.create_lr_preset", {"name": "Doux"})
+    assert "Vibrance" in made["parameters"]
+    assert not {"CropTop", "Temperature", "Tint", "WhiteBalance"} & set(made["parameters"])
+    assert "already called" in lr.error("develop.create_lr_preset", {"name": "Doux"})
+    assert [item["own"] for item in lr.call("develop.list_lr_presets")["presets"]] == [True, False]
+    assert lr.call("develop.list_lr_presets", {"query": "dou"})["count"] == 1
+    assert lr.call("develop.get_lr_preset", {"uuid": made["uuid"]})["settings"]["Vibrance"] == 12
+    # Lightroom only finds a plugin's preset when the plugin is named.
+    lr.call("develop.apply_lr_preset", {"uuid": made["uuid"], "local_ids": [2]})
+    assert lr.get("world.photos[2].preset.plugin == _PLUGIN")
+    one = lr.call("develop.create_lr_preset", {"name": "Un", "parameters": ["Vibrance"]})
+    assert one["parameters"] == ["Vibrance"]
+
+
+def test_modules_and_slideshow(lr: LuaPlugin) -> None:
+    assert lr.call("view.open_module", {"module": "print"}) == {"module": "print"}
+    assert lr.get("world.module") == "print"
+    assert "module must be" in lr.error("view.open_module", {"module": "cuisine"})
+    lr.call("view.slideshow")
+    assert lr.get("world.playing")
+    lr.call("view.slideshow", {"playing": False})
+    assert not lr.get("world.playing")
 
 
 def test_snapshots(lr: LuaPlugin) -> None:

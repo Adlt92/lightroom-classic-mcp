@@ -42,6 +42,7 @@ READ_COMMANDS = frozenset(
         "develop.list_param_ranges",
         "develop.list_snapshots",
         "develop.list_lr_presets",
+        "develop.get_lr_preset",
         "masks.list",
         "masks.get_local_settings",
         "masks.list_local_params",

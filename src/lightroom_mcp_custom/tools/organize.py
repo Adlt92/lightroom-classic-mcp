@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
+from .. import export_presets
 from ..runtime import LONG_TIMEOUT_S, call, call_on, text, tool
 
 EXPORT_TIMEOUT_S = 1800.0
@@ -107,30 +108,49 @@ async def import_photos(paths: list[str], collection_id: int | None = None) -> d
     )
 
 
+@tool("organize")
+async def list_export_presets() -> dict[str, Any]:
+    """List the export presets saved in Lightroom, for export_photos."""
+    presets, unreadable = export_presets.load()
+    shown = ("name", "folder", "format", "destination", "usable")
+    return {
+        "count": len(presets),
+        "presets": [{key: preset[key] for key in shown} for preset in presets],
+        "unreadable": unreadable,
+    }
+
+
 @tool("organize", write=True, destructive=True)
 async def export_photos(
-    destination: str,
+    destination: str | None = None,
     local_ids: list[int] | None = None,
-    format: Literal["JPEG", "TIFF", "PNG", "PSD", "DNG", "AVIF", "JXL", "ORIGINAL"] = "JPEG",
-    quality: int = 85,
+    preset: str | None = None,
+    format: Literal["JPEG", "TIFF", "PNG", "PSD", "DNG", "AVIF", "JXL", "ORIGINAL"] | None = None,
+    quality: int | None = None,
     long_edge: int | None = None,
-    color_space: Literal["sRGB", "AdobeRGB", "ProPhotoRGB"] = "sRGB",
-    sharpen: bool = True,
-    remove_location: bool = False,
+    color_space: Literal["sRGB", "AdobeRGB", "ProPhotoRGB"] | None = None,
+    sharpen: bool | None = None,
+    remove_location: bool | None = None,
     on_conflict: Literal["rename", "skip", "overwrite"] = "rename",
 ) -> dict[str, Any]:
     """Export photos with their edits to a folder, created if needed.
 
-    long_edge limits the size in pixels. A folder that holds the originals is
-    refused. on_conflict="overwrite" replaces existing files: ask the user first.
+    Defaults: JPEG at quality 85, full size, sRGB, sharpened for screen, location kept.
+    preset is a name from list_export_presets: it sets the format, size, sharpening,
+    watermark, file names and metadata, and what you pass here wins over it. destination
+    can be left out when the preset has a folder. long_edge limits the size in pixels. A
+    folder that holds the originals is refused. on_conflict="overwrite" replaces existing
+    files: ask the user first.
     """
+    saved = export_presets.find(preset) if preset else {"settings": None, "destination": None}
     return await call_on(
         "catalog.export_photos",
         local_ids,
         {
-            "destination": text(destination, "destination"),
+            "destination": text(destination or saved["destination"] or "", "destination"),
+            "preset_settings": saved["settings"],
             "format": format,
-            "quality": max(1, min(100, int(quality))),
+            "quality": quality,
             "long_edge": long_edge,
             "color_space": color_space,
             "sharpen": sharpen,

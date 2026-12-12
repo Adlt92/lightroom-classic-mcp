@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import math
 from dataclasses import dataclass
 from typing import Any
 
@@ -164,3 +165,36 @@ def suggest_culling(
             }
         )
     return suggestions
+
+
+def starting_points(stats: PhotoStats, settings: dict[str, Any]) -> list[dict[str, Any]]:
+    """Turn measurements into slider changes worth trying. Values replace the current ones.
+
+    They know nothing of the subject: a silhouette is dark on purpose.
+    """
+
+    def moved(name: str, by: float, low: float = -100, high: float = 100) -> float:
+        now = settings.get(f"{name}2012", settings.get(name)) or 0
+        return round(max(low, min(high, float(now) + by)), 2)
+
+    out: list[dict[str, Any]] = []
+
+    def add(why: str, **values: float) -> None:
+        out.append({"why": why, "settings": values})
+
+    if stats.highlights_clipped_pct > 1:
+        add("bright areas have lost detail", Highlights=moved("Highlights", -40))
+    if stats.shadows_clipped_pct > 2:
+        add("dark areas have lost detail", Shadows=moved("Shadows", 25), Blacks=moved("Blacks", 10))
+    if stats.brightness < 80 or stats.brightness > 175:
+        target = 105 if stats.brightness < 80 else 150
+        # Half of the way there, as previews are not linear in exposure.
+        stops = 1.1 * math.log2(target / max(stats.brightness, 4))
+        side = "dark" if stops > 0 else "bright"
+        add(
+            f"the photo is {side} overall",
+            Exposure=moved("Exposure", max(-1.0, min(1.0, stops)), -5, 5),
+        )
+    if stats.contrast < 35:
+        add("the photo is flat", Contrast=moved("Contrast", 15), Dehaze=moved("Dehaze", 8))
+    return out

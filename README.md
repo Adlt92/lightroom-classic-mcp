@@ -11,7 +11,7 @@ workflows without touching the catalog database directly.
 
 This is an independent fork of
 [4xiomdev/lightroom-classic-mcp](https://github.com/4xiomdev/lightroom-classic-mcp),
-version 0.5.0. See [What This Fork Changes](#what-this-fork-changes).
+version 0.6.0. See [What This Fork Changes](#what-this-fork-changes).
 
 This project is not affiliated with or endorsed by Adobe.
 
@@ -20,7 +20,7 @@ This project is not affiliated with or endorsed by Adobe.
 If you want to use this with Codex or Claude, start here:
 
 ```bash
-git clone <url-of-this-fork> lightroom-classic-mcp
+git clone https://github.com/Adlt92/lightroom-classic-mcp.git
 cd lightroom-classic-mcp
 ./scripts/install_for_ai.sh --client both
 ```
@@ -104,6 +104,7 @@ a controlled way to:
 - read and write Develop settings
 - apply grouped looks and presets
 - work with masks, collections, snapshots, exports, and virtual copies
+- make contact sheets, photo books and slideshows from edited photos
 
 The key design choice is that Lightroom still performs the actual work. The
 Python side acts as a bridge and validation layer, not as a catalog editor.
@@ -130,35 +131,50 @@ Lightroom Classic:
 
 `get_active_photo_file` and `get_selected_photo_files` still give the path of the original file.
 
+To get a proposal instead of a change, ask for a review: `review_photos` gives the image, its
+measurements, the main sliders and starting points, and changes nothing.
+
 ## Tools
 
-85 tools in six sets. Choose some with `LIGHTROOM_MCP_TOOLSETS`.
+94 tools in seven sets. Choose some with `LIGHTROOM_MCP_TOOLSETS`.
 
 | Set | What it does |
 | --- | --- |
-| `core` (always on) | Previews, search, folders, selection, photo measurements, culling suggestions, undo |
-| `develop` | Every develop setting, tone curves, presets, snapshots, copying a look, Auto, reset |
+| `core` (always on) | Previews, reviews, search, folders, selection, photo measurements, culling suggestions, undo |
+| `develop` | Every develop setting, tone curves, snapshots, copying a look, Auto, reset, presets: list, read, apply with an amount, create |
 | `metadata` | Stars, flags, labels, keywords, text fields, GPS, rotation |
-| `organize` | Collections, smart collections, virtual copies, import, export |
+| `organize` | Collections, smart collections, virtual copies, import, export with your own export presets |
 | `masks` | Subject, sky and background masks, their sliders, invert, delete |
 | `ai` | Denoise, Raw Details, Super Resolution, reflections, passers-by, lens blur, point color |
+| `output` | Contact sheets and print pages, photo books, slideshows, opening Lightroom's modules |
 
 Glow, Projection and HDR, new in recent versions, are ordinary develop settings.
 
-### What A Plugin Cannot Do
+### Books, Prints And Slideshows
 
-Lightroom gives plugins no way to do these, so there is no tool for them:
+Plugins cannot fill Lightroom's Book module, change a print layout or press Print. So this
+server makes the files itself, from photos that Lightroom renders with their edits:
 
-- create people, object, landscape, brush or gradient masks
-- pick the range of a color, luminance or depth mask: the tool opens, then you click in the photo
-- merge photos into HDR or panorama, or read the names of people
-- use Lightroom's own Assisted Culling: `suggest_culling` is this project's own, simpler version
+- `create_contact_sheet`: a PDF or JPEG pages, from a grid of thumbnails to one print per page
+- `create_photo_book`: a PDF with a cover, where the assistant chooses which photos share a page. Photos are never cropped
+- `create_slideshow`: one HTML file that plays offline, with music if you give it a file
+- `open_lightroom_module`: selects the photos and opens Print, Book or Slideshow, for you to finish there
+
+### Not Supported Yet
+
+Gradient, brush, people and landscape masks, removing photos from the catalog, publish
+services, tethered shooting and more are planned. The full list, with what no plugin can do,
+is in [docs/ROADMAP.md](docs/ROADMAP.md).
+
+Presets made by `create_lightroom_preset` work at once, but Lightroom does not show them in
+its Presets panel.
 
 ## What This Fork Changes
 
 - **Starts every time.** It works with the current `mcp` package, connects when Lightroom opens later, and two Claude sessions can take turns.
 - **Never edits the wrong photos.** Nothing selected means nothing changed. A write by ID is refused when another catalog was opened since the IDs were read.
 - **Tells the truth.** Settings are read back after each write. Lightroom silently ignores some names, such as the old `Exposure` key that 0.4.0 used for recent photos.
+- **Closes cleanly.** The plugin tells Lightroom when it has finished, so quitting does not wait for it.
 - **Protects originals.** Exports never replace files by default, and the folder of the originals is refused.
 - **Asks first.** Deleting or resetting needs `confirm=true`. Removing people needs a second agreement, because it can use Adobe generative credits.
 
@@ -180,6 +196,18 @@ Sort a concert:
 
 ```text
 Find the bursts in the selected photos and show me the best of each. Do not flag anything before I agree.
+```
+
+Make a book:
+
+```text
+Look at the photos of the collection "Yeu 2025", choose the 30 best, and make an A4 landscape book. Show me the plan of the pages first.
+```
+
+Save a look:
+
+```text
+Save the look of the active photo as a preset called "Concert chaud", then apply it at 70% to the selected photos.
 ```
 
 Restore if needed:
@@ -252,7 +280,7 @@ If you only want one client, use `--client codex` or `--client claude`.
 1. Clone the repo anywhere on your Mac.
 
 ```bash
-git clone <your-repo-url>
+git clone https://github.com/Adlt92/lightroom-classic-mcp.git
 cd lightroom-classic-mcp
 ```
 

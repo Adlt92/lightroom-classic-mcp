@@ -16,7 +16,7 @@ from .validators import validate_local_ids
 LOG_LEVEL = os.getenv("LIGHTROOM_MCP_LOG_LEVEL", "INFO").upper()
 logging.basicConfig(level=getattr(logging, LOG_LEVEL, logging.INFO))
 
-TOOLSETS = ("core", "develop", "metadata", "organize", "masks", "ai")
+TOOLSETS = ("core", "develop", "metadata", "organize", "masks", "ai", "output")
 
 # The plugin gives itself 240 s for work that opens photos one by one, and the
 # last photo may run over.
@@ -64,6 +64,14 @@ to the keys of its process version. Use list_develop_groups for names and ranges
   and PNG.
 - Glow, Projection (ReshapeAmount) and HDR are ordinary develop settings.
 - Before a large change, create_snapshot gives the user a way back.
+- Asked what to change, use review_photos: it shows the photo, measures it and lists
+  starting points. Judge with the image, propose, and write once the user agrees.
+- create_lightroom_preset saves the look of an edited photo, to apply to others.
+
+## Output
+Books, contact sheets and slideshows are files made by this server. In Lightroom's own
+Book, Print and Slideshow modules, open_lightroom_module prepares the photos and the
+user does the rest.
 
 ## Care
 - Ask the user before any call that needs confirm=true, and before remove_distracting_people

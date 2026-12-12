@@ -16,6 +16,8 @@ local BUDGET_SECONDS = 240
 local PANEL_SECONDS = 8
 local SAVE_SECONDS = 10
 local DETECT_SECONDS = 60
+-- Seen to take more than a minute on a 24-megapixel raw file.
+local REFLECTION_SECONDS = 200
 
 local function settingsOf(photo)
     return photo:getDevelopSettings() or {}
@@ -153,11 +155,11 @@ function EnhanceActions.setReflectionRemoval(params)
         local confirmed = waitFor(function()
             DevelopSession.assertActive(photo)
             return (state().checkboxState == true) == enabled
-        end, DETECT_SECONDS)
+        end, REFLECTION_SECONDS)
         if not confirmed then
             return {
                 status = "failed",
-                reason = enabled and "Lightroom left reflection removal off. It may have found no reflection in this photo."
+                reason = enabled and "Lightroom has not turned reflection removal on. It may still be working: look at the photo before trying again."
                     or "Lightroom left reflection removal on.",
                 panel = simple(state()),
             }

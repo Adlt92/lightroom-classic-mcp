@@ -1,4 +1,3 @@
-local LrApplication = import "LrApplication"
 local LrApplicationView = import "LrApplicationView"
 local LrDevelopController = import "LrDevelopController"
 local LrTasks = import "LrTasks"
@@ -157,6 +156,43 @@ local function isRendered(photo)
     return format ~= "RAW" and format ~= "DNG"
 end
 
+-- The settings that make a look: the named ones, or all but those that belong
+-- to one photo, such as its crop.
+local function lookFrom(from, parameters)
+    local chosen = {}
+    if type(parameters) == "table" and #parameters > 0 then
+        local wanted = {}
+        for _, name in ipairs(parameters) do
+            wanted[name] = true
+        end
+        for key in pairs(DevelopKeys.translate(wanted, from)) do
+            chosen[key] = from[key]
+        end
+    else
+        for key, value in pairs(from) do
+            if not isPerPhoto(key) then
+                chosen[key] = value
+            end
+        end
+    end
+    if next(chosen) == nil then
+        fail("The source photo has none of the requested settings.")
+    end
+    return chosen
+end
+
+function DevelopActions.lookOf(photo, parameters, withBalance)
+    local chosen = lookFrom(settingsOf(photo), parameters)
+    local named = type(parameters) == "table" and #parameters > 0
+    if not named and not withBalance then
+        chosen.WhiteBalance = nil
+        for key in pairs(BALANCE_KEYS) do
+            chosen[key] = nil
+        end
+    end
+    return chosen
+end
+
 -- Copies the look of one photo to others. Crop, masks, retouching and lens
 -- data stay with the photo they belong to.
 function DevelopActions.copySettings(params)
@@ -176,26 +212,7 @@ function DevelopActions.copySettings(params)
     end
 
     local from = settingsOf(source)
-    local chosen = {}
-    if type(params.parameters) == "table" and #params.parameters > 0 then
-        local wanted = {}
-        for _, name in ipairs(params.parameters) do
-            wanted[name] = true
-        end
-        local keys = DevelopKeys.translate(wanted, from)
-        for key in pairs(keys) do
-            chosen[key] = from[key]
-        end
-    else
-        for key, value in pairs(from) do
-            if not isPerPhoto(key) then
-                chosen[key] = value
-            end
-        end
-    end
-    if next(chosen) == nil then
-        fail("The source photo has none of the requested settings.")
-    end
+    local chosen = lookFrom(from, params.parameters)
 
     params.history_name = params.history_name or "MCP Copy Settings"
     local result = writeAndVerify(targets, missing, params, function(photo)
@@ -526,73 +543,6 @@ function DevelopActions.deleteSnapshot(params)
         fail("Lightroom did not delete snapshot " .. tostring(snapshot.name) .. ".")
     end
     return { deleted = true, snapshot_id = snapshot.id, snapshot_name = snapshot.name, local_id = photo.localIdentifier }
-end
-
--- ── Lightroom Presets ─────────────────────────────────────────────
-
-function DevelopActions.listLrPresets(_)
-    local presets = {}
-
-    local ok, err = pcall(function()
-        local folders = LrApplication.developPresetFolders()
-        if folders then
-            for _, folder in ipairs(folders) do
-                local folderName = folder:getName()
-                local folderPresets = folder:getDevelopPresets() or {}
-                for _, preset in ipairs(folderPresets) do
-                    presets[#presets + 1] = {
-                        uuid = preset:getUuid(),
-                        name = preset:getName(),
-                        folder = folderName,
-                    }
-                end
-            end
-        end
-    end)
-
-    if not ok then
-        error("listLrPresets failed: " .. tostring(err))
-    end
-
-    return {
-        count = #presets,
-        presets = presets,
-    }
-end
-
-function DevelopActions.applyLrPreset(params)
-    local uuid = ActionUtils.requireString(params, "uuid")
-    local ok, preset = LrTasks.pcall(LrApplication.developPresetByUuid, uuid)
-    if not ok or not preset then
-        fail("No Lightroom preset has the UUID " .. uuid .. ". Use list_lightroom_presets.")
-    end
-    local amount = params.amount
-    if amount ~= nil and (type(amount) ~= "number" or amount < 0 or amount > 200) then
-        fail("amount must be between 0 and 200")
-    end
-
-    local photos, missing = ActionUtils.resolveTargets(params)
-    local applied, failures
-    ActionUtils.write("MCP Apply LR Preset", function()
-        applied, failures = ActionUtils.eachPhoto(photos, function(photo)
-            if amount ~= nil or params.update_ai == true then
-                photo:applyDevelopPreset(preset, nil, amount, params.update_ai == true)
-            else
-                photo:applyDevelopPreset(preset)
-            end
-        end)
-    end)
-    if #applied == 0 then
-        fail("The preset was not applied to any photo. " .. tostring(failures[1] and failures[1].error))
-    end
-    return {
-        uuid = uuid,
-        preset_name = preset:getName(),
-        requested = #photos + #missing,
-        applied = #applied,
-        failures = failures,
-        missing_ids = missing,
-    }
 end
 
 return DevelopActions

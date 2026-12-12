@@ -13,6 +13,8 @@ local ExportActions = require "ExportActions"
 local EnhanceActions = require "EnhanceActions"
 local LibraryActions = require "LibraryActions"
 local PreviewActions = require "PreviewActions"
+local PresetActions = require "PresetActions"
+local ViewActions = require "ViewActions"
 
 local CommandRouter = {
     handlers = {},
@@ -107,7 +109,8 @@ read("develop.get_param_range", DevelopActions.getParamRange)
 read("develop.list_params", DevelopActions.listParams)
 read("develop.list_param_ranges", DevelopActions.listParamRanges)
 read("develop.list_snapshots", DevelopActions.listSnapshots)
-read("develop.list_lr_presets", DevelopActions.listLrPresets)
+read("develop.list_lr_presets", PresetActions.list)
+read("develop.get_lr_preset", PresetActions.get)
 write("develop.apply_settings", DevelopActions.applySettings)
 write("develop.set_param", DevelopActions.setParam)
 write("develop.auto_white_balance", DevelopActions.autoWhiteBalance)
@@ -116,7 +119,8 @@ write("develop.reset_current_photo", DevelopActions.resetCurrentPhoto)
 write("develop.create_snapshot", DevelopActions.createSnapshot)
 write("develop.apply_snapshot", DevelopActions.applySnapshot)
 write("develop.delete_snapshot", DevelopActions.deleteSnapshot)
-write("develop.apply_lr_preset", DevelopActions.applyLrPreset)
+write("develop.apply_lr_preset", PresetActions.apply)
+write("develop.create_lr_preset", PresetActions.create)
 write("develop.copy_settings", DevelopActions.copySettings)
 
 read("metadata.get_fields", MetadataActions.getFields)
@@ -153,6 +157,9 @@ write("masks.delete", MaskActions.deleteMask)
 write("masks.toggle_overlay", MaskActions.toggleOverlay)
 write("masks.toggle_invert", MaskActions.toggleInvert)
 write("masks.set_local_settings", MaskActions.setLocalSettings)
+
+write("view.open_module", ViewActions.openModule)
+write("view.slideshow", ViewActions.slideshow)
 
 read("system.can_undo", DevelopActions.canUndo)
 write("system.undo", DevelopActions.undo)

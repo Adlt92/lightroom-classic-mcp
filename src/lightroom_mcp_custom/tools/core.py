@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import json
 import mimetypes
 import os
 import unicodedata
@@ -264,6 +265,52 @@ async def get_photo_stats(local_ids: list[int] | None = None) -> dict[str, Any]:
         for photo in measured
     ]
     return {"count": len(photos), "photos": photos, **rest}
+
+
+# The sliders that matter to judge an edit.
+_REVIEWED = (
+    "Temperature Tint WhiteBalance Exposure2012 Contrast2012 Highlights2012 Shadows2012 "
+    "Whites2012 Blacks2012 Texture Clarity2012 Dehaze Vibrance Saturation CameraProfile "
+    "ConvertToGrayscale LensProfileEnable AutoLateralCA HasCrop"
+).split()
+
+
+@tool("core", structured_output=False)
+async def review_photos(local_ids: list[int] | None = None) -> list[Any]:
+    """Gather what is needed to propose edits: image, measurements, main sliders.
+
+    Up to 6 photos: the active one by default. Changes nothing. starting_points are
+    computed from brightness alone: look at the image, keep those that suit the
+    subject, and add your own.
+    """
+    if local_ids is not None and len(local_ids) > 6:
+        raise ValueError("review at most 6 photos at a time")
+    response = await call_on(
+        "catalog.get_previews", local_ids, {"all_selected": False, "size": 1024}, PREVIEW_TIMEOUT_S
+    )
+    out: list[Any] = []
+    for preview in response["previews"]:
+        photo_id = preview["local_id"]
+        if "data" not in preview:
+            out.append(f"local_id {photo_id}: no preview ({preview.get('error')})")
+            continue
+        jpeg = base64.b64decode(preview["data"])
+        stats = images.measure(jpeg)
+        found = await call("develop.get_settings", {"local_ids": [photo_id]})
+        settings = found["settings"]
+        report = {
+            "local_id": photo_id,
+            "file_name": preview.get("file_name"),
+            "measured": stats.as_dict(),
+            "settings": {key: settings[key] for key in _REVIEWED if key in settings},
+            "masks": len(settings.get("MaskGroupBasedCorrections") or []),
+            "starting_points": images.starting_points(stats, settings),
+        }
+        out += [json.dumps(report, ensure_ascii=False), Image(data=jpeg, format="jpeg")]
+    for name in ("remaining_ids", "missing_ids"):
+        if response.get(name):
+            out.append(f"{name}: {response[name]}")
+    return out
 
 
 @tool("core")

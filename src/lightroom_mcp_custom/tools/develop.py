@@ -300,9 +300,44 @@ async def reset_current_photo(confirm: bool = False) -> dict[str, Any]:
 
 
 @tool("develop")
-async def list_lightroom_presets() -> dict[str, Any]:
-    """List the presets installed in Lightroom, with their UUIDs."""
-    return await call("develop.list_lr_presets")
+async def list_lightroom_presets(query: str | None = None) -> dict[str, Any]:
+    """List the presets installed in Lightroom, with their UUIDs.
+
+    query keeps those with this text in their name or folder. own=True marks the ones
+    made by create_lightroom_preset.
+    """
+    return await call("develop.list_lr_presets", {"query": query})
+
+
+@tool("develop")
+async def get_lightroom_preset(preset_uuid: str) -> dict[str, Any]:
+    """Read the settings a Lightroom preset applies."""
+    return await call("develop.get_lr_preset", {"uuid": text(preset_uuid, "preset_uuid")})
+
+
+@tool("develop", write=True)
+async def create_lightroom_preset(
+    name: str,
+    local_id: int | None = None,
+    parameters: list[str] | None = None,
+    include_white_balance: bool = False,
+) -> dict[str, Any]:
+    """Save the look of one photo as a preset: local_id, or the active photo.
+
+    Leaves out crop, masks, retouching and, unless asked, white balance. Pass
+    parameters, such as ["Exposure", "Contrast"], to save only those. The preset works
+    at once with apply_lightroom_preset, but Lightroom hides presets made by plugins
+    from its Presets panel.
+    """
+    return await call_on(
+        "develop.create_lr_preset",
+        None if local_id is None else [local_id],
+        {
+            "name": text(name, "name"),
+            "parameters": parameters or None,
+            "include_white_balance": include_white_balance,
+        },
+    )
 
 
 @tool("develop", write=True)
