@@ -10,13 +10,11 @@ Classic as far as a plugin can, without giving up safety. Each item is marked:
 
 ## 1. Solid ground
 
-- [ ] Live checks never made: HDR, lens profiles, Raw Details, Super Resolution, switching catalogs, deletions
-- [ ] Automatic checks on GitHub at every push
-- [ ] A live test suite that runs on a throwaway catalog and puts everything back
-- [ ] Jobs in the background with progress and cancel, for long exports and AI work (**Own**)
-- [ ] Wait for photos that background AI work has locked (**SDK** 15.3)
-- [ ] An edit session: baseline, before and after images, accept or restore (**Own**)
-- [ ] Move to version 2 of the `mcp` package
+Done in 0.8.0: GitHub checks on three systems, a live test suite on a throwaway catalog, jobs in
+the background, waiting for photos that AI work has locked, edit sessions, version 2 of the `mcp`
+package. What is left:
+
+- [ ] Jobs that go on after the assistant is closed (**Own**)
 
 ## 2. Masks and retouching
 
@@ -64,8 +62,11 @@ Photoshop and other applications. What is left:
 
 ## 6. Shooting and other systems
 
-- [ ] Tethered shooting: start, trigger, stop (**SDK**)
-- [ ] Windows installer, Homebrew formula for this fork, one-click Claude Desktop bundle
+Done in 0.8.0: tethered shooting, a Windows installer, a Homebrew formula for this fork, an
+extension for Claude Desktop. What is left:
+
+- [ ] Tethered shooting checked with a camera
+- [ ] The whole server checked with Lightroom for Windows
 
 ## Out of reach of a plugin today
 

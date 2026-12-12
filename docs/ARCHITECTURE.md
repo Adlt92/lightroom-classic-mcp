@@ -91,7 +91,7 @@ The clean-install and packaging pass surfaced a few concrete lessons:
 
 The current design is intentionally local-first:
 
-- macOS only
+- macOS and Windows
 - Adobe Lightroom Classic only
 - assumes the user can install a Lightroom plugin bundle
 - assumes a local MCP client will launch the managed server

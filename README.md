@@ -5,7 +5,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/Adlt92/lightroom-classic-mcp)](https://github.com/Adlt92/lightroom-classic-mcp/releases)
 
-Agentic professional photo editing for **Adobe Lightroom Classic on macOS**.
+Agentic professional photo editing for **Adobe Lightroom Classic**, on macOS and Windows.
 
 This project combines a Lightroom Classic plugin bundle and a Python MCP server
 so Codex, Claude, and other MCP clients can operate Lightroom through
@@ -20,7 +20,11 @@ This project is not affiliated with or endorsed by Adobe.
 
 ## Install In 2 Minutes
 
-If you want to use this with Codex or Claude, start here:
+**Claude Desktop**: download the `.mcpb` file of the
+[latest release](https://github.com/Adlt92/lightroom-classic-mcp/releases/latest) and open it. It
+installs the server, its Python and the plugin. Then quit and reopen Lightroom once.
+
+**Claude Code or Codex on macOS**:
 
 ```bash
 git clone https://github.com/Adlt92/lightroom-classic-mcp.git
@@ -42,7 +46,24 @@ installed. Set `LIGHTROOM_BOOTSTRAP_PYTHON` to choose the Python yourself.
 By default, the registered MCP command expects Lightroom to already be open.
 That avoids surprising app launches when Codex or Claude probes the server.
 
-The upstream Homebrew formula installs version 0.4.0, not this fork.
+**With Homebrew**:
+
+```bash
+brew tap adlt92/lightroom https://github.com/Adlt92/lightroom-classic-mcp
+brew install adlt92/lightroom/lightroom-classic-mcp
+lightroom-classic-mcp-install --client both
+```
+
+The upstream formula, `4xiomdev/tap`, installs version 0.4.0 and not this fork.
+
+**Claude Code or Codex on Windows**, from a clone or the source zip of a release:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\install_windows.ps1
+```
+
+On Windows, the installation and the server are tested on GitHub, but nobody has tried this
+version with Lightroom for Windows yet. Reports are welcome.
 
 If you prefer the old behavior where the MCP command opens Lightroom for you,
 use `--auto-launch` during install.
@@ -139,18 +160,19 @@ measurements, the main sliders and starting points, and changes nothing.
 
 ## Tools
 
-141 tools in seven sets. Choose some with `LIGHTROOM_MCP_TOOLSETS`: a shorter list costs the
+151 tools in eight sets. Choose some with `LIGHTROOM_MCP_TOOLSETS`: a shorter list costs the
 assistant less to read.
 
 | Set | What it does |
 | --- | --- |
-| `core` (always on) | Previews, reviews, search, folders, selection, photo measurements, culling suggestions, undo |
-| `develop` | Every develop setting, crop and straighten, Upright, profiles with their strength, tone curves with ready shapes, snapshots, copying a look, Auto, reset, presets and preset files, side-by-side comparisons, matching a series, your usual values |
+| `core` (always on) | Previews, reviews, search, folders, selection, photo measurements, culling suggestions, undo, long work in the background |
+| `develop` | Every develop setting, crop and straighten, Upright, profiles with their strength, tone curves with ready shapes, snapshots, copying a look, Auto, reset, presets and preset files, side-by-side comparisons, matching a series, your usual values, edit sessions you can keep or take back |
 | `metadata` | Stars, flags, labels, keywords and synonyms, text fields, GPS, GPX tracks, rotation, private notes |
 | `organize` | Collections, smart collections, virtual copies, import, export with your own export presets, library filters, catalog report, duplicates, missing files, smart previews, removing photos from the catalog |
 | `masks` | Gradients, brushes, color and luminance ranges, subject, sky, background, people, landscape; add, subtract, intersect; sliders, curves, precise colors; copying masks to other photos |
 | `ai` | Denoise, Raw Details, Super Resolution, reflections, passers-by, lens blur, point color, retouching spots |
 | `output` | Contact sheets, prints at exact sizes, photo books, web galleries, slideshows, videos, several exports at once, export presets, publish services, Photoshop |
+| `capture` | Tethered shooting: start, trigger the camera, stop |
 
 Glow, Projection and HDR, new in recent versions, are ordinary develop settings.
 
@@ -194,10 +216,24 @@ Contact sheets, prints and books can be converted to the ICC profile of a printe
 its Presets panel. `create_preset_file` makes one that the panel shows after a restart, and that
 you can share.
 
+### Long Work
+
+`start_job` runs exports, AI work, masks, books and videos in the background, a few photos at a
+time. `get_job` says how far it is and `cancel_job` stops it between two steps. Jobs end when the
+assistant is closed.
+
+While Lightroom computes AI edits for a photo, it locks it, and what is written meanwhile can be
+lost. Edits wait for the end, for 20 seconds at most, then say so.
+
+### Edit Sessions
+
+`start_edit_session` keeps photos as they are, with a snapshot in Lightroom too.
+`show_edit_session` puts before and now side by side, with the settings that changed.
+`end_edit_session` keeps the result or puts the photos back, masks and crop included.
+
 ### Not Supported Yet
 
-Tethered shooting, jobs in the background, templates for Lightroom's Print module and more are
-planned. The full list, with what no plugin can do, is in [docs/ROADMAP.md](docs/ROADMAP.md).
+Templates for Lightroom's Print module, masks of one chosen person and more are planned. The full list, with what no plugin can do, is in [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## What This Fork Changes
 
@@ -282,9 +318,9 @@ More detail: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 
 ## Requirements
 
-- macOS
+- macOS or Windows
 - Adobe Lightroom Classic 13.3 or later. Masks made by `create_mask` need 15 or 16, Denoise needs 15.3, Glow and Projection need 16.0.
-- Python `3.10+`
+- Python `3.10+`, except for the Claude Desktop extension, which gets its own
 - An MCP client that can launch a local command
 
 ## What You Get
@@ -306,20 +342,21 @@ More detail: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 - `scripts/diagnose_bridge.py` - checks the link to Lightroom step by step
 - `scripts/smoke_bridge.py` - prints the plugin status and commands
 - `scripts/print_mcp_config.sh` - prints an MCP config snippet for the current checkout path
-- `scripts/package_release.sh` - builds source and plugin zip bundles in `dist/`
+- `scripts/install_windows.ps1` - installs the plugin and the server on Windows
+- `scripts/package_release.py` - builds the files of a release in `dist/`
 
 ## Install From A Release
 
 If you downloaded a release zip instead of cloning the repo:
 
-1. Unzip it anywhere on your Mac.
+1. Unzip it anywhere on your computer.
 2. Run `./scripts/install_for_ai.sh --client both`.
 
 If you only want one client, use `--client codex` or `--client claude`.
 
 ## Quick Start
 
-1. Clone the repo anywhere on your Mac.
+1. Clone the repo anywhere on your computer.
 
 ```bash
 git clone https://github.com/Adlt92/lightroom-classic-mcp.git
@@ -363,7 +400,7 @@ path and launches the managed server:
 ./scripts/start_managed_server.sh
 ```
 
-That script refreshes the plugin install, then starts the MCP server. A new
+That script updates the plugin when it changed, then starts the MCP server. A new
 version of the plugin only loads when Lightroom restarts.
 
 ## Why The Managed Launcher Matters
@@ -371,7 +408,7 @@ version of the plugin only loads when Lightroom restarts.
 The managed launcher is the reason this project behaves reliably on a normal
 local Lightroom setup:
 
-- it refreshes the plugin bundle before each run unless you opt out
+- it updates the plugin when it changed, unless you opt out
 - it starts even when Lightroom is closed, and connects on the first tool call
 - it reconnects after Lightroom or the plugin restarts
 - it never sends a write twice: when the reply to a write is lost, the tool says the outcome is unknown
@@ -380,7 +417,7 @@ local Lightroom setup:
 
 Optional environment variables:
 
-- `LIGHTROOM_SKIP_INSTALL=1` skips plugin reinstall
+- `LIGHTROOM_SKIP_INSTALL=1` leaves the installed plugin as it is
 - `LIGHTROOM_AUTO_LAUNCH=1` opens Lightroom automatically when the managed server starts
 - `LIGHTROOM_ROOT=/custom/path` overrides the default Lightroom support directory during install
 - `LIGHTROOM_MCP_READ_ONLY=1` hides every tool that changes something, and blocks those commands
@@ -395,7 +432,7 @@ Optional environment variables:
 - Python-side validation clamps or rejects invalid Develop settings before they reach Lightroom
 - Lightroom writes happen through the Lightroom SDK, not direct `.lrcat` mutation
 - The bridge is localhost-only, and the plugin refuses requests without its session token
-- This project is intentionally local-first and currently macOS-only
+- This project is intentionally local-first
 - MIDI2LR can show a `Limits.lua ... 'lr_value' (a nil value)` alert when a photo opens in Develop. The alert comes from MIDI2LR, which reads the crop before Lightroom has loaded it. Close it, or disable MIDI2LR while an assistant works on many photos
 - Snapshot-first is the recommended non-destructive edit pattern, but it is documentation guidance rather than a forced wrapper mode
 
@@ -404,34 +441,36 @@ Optional environment variables:
 Unit tests run with plain `pytest`. They run the real plugin code in Lua against a
 small fake Lightroom (`tests/fake_sdk.lua`).
 
-Live integration tests require a running Lightroom bridge and are opt-in:
+GitHub runs them on Linux, macOS and Windows, with versions 1 and 2 of the `mcp` package.
+
+Live tests run in a real Lightroom, open on a throwaway catalog with a raw file and a JPEG:
 
 ```bash
-LIGHTROOM_RUN_INTEGRATION=1 pytest -q
+LIGHTROOM_LIVE_CATALOG=/path/to/test.lrcat pytest tests/test_live.py -v
 ```
 
-Without that flag, the integration suite is skipped by default so CI and fresh
-contributors do not need Lightroom installed just to contribute.
+With any other catalog open, nothing runs. The tests work on virtual copies that they make and
+remove again. `LIGHTROOM_LIVE_AI=1` adds the AI tools, without generative credits.
 
 ## Packaging GitHub Releases
 
 To build release bundles:
 
 ```bash
-./scripts/package_release.sh
+python3 scripts/package_release.py
 ```
 
 That creates:
 
 - a source zip for the repo
 - a plugin zip containing `LightroomMCPCustom.lrplugin`
+- the `.mcpb` extension for Claude Desktop
 
 Homebrew release notes and packaging guidance live in [docs/DISTRIBUTION.md](docs/DISTRIBUTION.md).
 
 ## Limits
 
 - Lightroom Classic only
-- macOS only
 - requires the plugin bundle to be installed locally
 - live integration tests cannot run in generic CI because they need Lightroom
 

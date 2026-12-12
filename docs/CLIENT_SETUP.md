@@ -1,6 +1,7 @@
 # Client Setup
 
-The easiest setup path is the guided installer:
+For Claude Desktop, open the `.mcpb` file of the latest release. On Windows, run
+`scripts\install_windows.ps1`. For the other clients on macOS, use the guided installer:
 
 ```bash
 ./scripts/install_for_ai.sh --client both

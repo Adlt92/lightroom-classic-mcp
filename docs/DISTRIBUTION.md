@@ -1,60 +1,31 @@
-# Distribution Plan
+# Distribution
 
-This project works well as a source checkout, but public distribution should
-optimize for "install to use with Codex or Claude" rather than "clone and read
-the internals first."
+## What people install
 
-## Best Current Paths
+| Who | How |
+| --- | --- |
+| Claude Desktop, macOS or Windows | the `.mcpb` file of the release |
+| Claude Code or Codex on macOS | a clone and `scripts/install_for_ai.sh`, or Homebrew |
+| Claude Code or Codex on Windows | a clone and `scripts/install_windows.ps1` |
 
-### Source checkout
+The `.mcpb` file holds the sources and the plugin. Claude Desktop runs it with its own `uv`, which
+gets Python and the packages. At each start, the server updates the plugin when it changed.
 
-Good for developers and contributors:
+There is no npm package: the server is written in Python, and the real work of an installation is
+to place the plugin.
 
-```bash
-git clone https://github.com/4xiomdev/lightroom-classic-mcp.git
-cd lightroom-classic-mcp
-./scripts/install_for_ai.sh --client both
-```
+## Publishing a version
 
-### Homebrew tap
+1. Set the version in `pyproject.toml`, `Config.lua`, `Info.lua` and `README.md`. A test compares them.
+2. Run the tests, and the live tests in Lightroom.
+3. Commit, push to `main`, then build the files: `python3 scripts/package_release.py`.
+4. Create the release `vX.Y.Z` with the three files of `dist/`.
+5. Point the formula to it, commit and push:
 
-Best for semi-technical macOS users:
+   ```bash
+   python3 scripts/update_homebrew_formula.py \
+     https://github.com/Adlt92/lightroom-classic-mcp/releases/download/vX.Y.Z/lightroom-classic-mcp-X.Y.Z-source.zip \
+     dist/lightroom-classic-mcp-X.Y.Z-source.zip
+   ```
 
-```bash
-brew tap 4xiomdev/tap
-brew install lightroom-classic-mcp
-lightroom-classic-mcp-install --client both
-```
-
-The formula should install the repo into Homebrew `libexec` and expose a small
-set of stable commands in `bin`.
-
-## Why Not npm
-
-`npm` is not the natural primary distribution channel for this project because:
-
-- the runtime is Python-based
-- the Lightroom integration is a macOS-local plugin bundle
-- the real installation work is file placement plus local command registration
-
-An npm wrapper would add another package manager without simplifying the hard
-part of the install.
-
-## v1 Product Shape
-
-The minimum user-friendly experience should be:
-
-1. install via release zip or Homebrew
-2. run one setup command
-3. choose Codex, Claude, or both
-4. start using Lightroom through MCP
-
-## Future Improvement
-
-The next major simplification would be a small macOS wrapper app or `.pkg`
-installer that:
-
-- installs the plugin bundle
-- bootstraps the runtime
-- registers Codex and Claude automatically
-- shows connection status
+6. Run the `tests` workflow by hand on GitHub: it then also installs the formula on a Mac.
