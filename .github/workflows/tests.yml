@@ -3,25 +3,74 @@ name: tests
 on:
   push:
   pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.sha }}
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     strategy:
+      fail-fast: false
       matrix:
-        python-version: ["3.10", "3.11", "3.12"]
-
+        os: [ubuntu-latest]
+        python-version: ["3.10", "3.11", "3.12", "3.13", "3.14"]
+        mcp: ["mcp>=2,<3"]
+        include:
+          - { os: ubuntu-latest, python-version: "3.12", mcp: "mcp>=1.22,<2" }
+          - { os: ubuntu-latest, python-version: "3.10", mcp: "mcp==1.22.0" }
+          - { os: macos-latest, python-version: "3.12", mcp: "mcp>=2,<3" }
+          - { os: windows-latest, python-version: "3.12", mcp: "mcp>=2,<3" }
     steps:
       - uses: actions/checkout@v4
-
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
+      - run: python -m pip install -e ".[dev]" "${{ matrix.mcp }}"
+      - run: python -m ruff check .
+      - run: python -m pytest -q
 
-      - name: Install dependencies
+  windows-installer:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install twice, as an update does
+        shell: powershell
         run: |
-          python -m pip install --upgrade pip
-          python -m pip install -e ".[dev]"
+          foreach ($i in 1, 2) {
+            powershell -ExecutionPolicy Bypass -File scripts\install_windows.ps1 -Client none
+            if ($LASTEXITCODE -ne 0) { exit 1 }
+          }
+          if (-not (Test-Path "$env:APPDATA\Adobe\Lightroom\Modules\LightroomMCPCustom.lrplugin\Info.lua")) { throw "no plugin" }
 
-      - name: Run tests
-        run: pytest -q
+  bundle:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: python3 scripts/package_release.py
+      - name: Check the Claude Desktop extension
+        run: |
+          mkdir unpacked && unzip -q dist/*.mcpb -d unpacked
+          npx --yes @anthropic-ai/mcpb@2 validate unpacked/manifest.json
+          LIGHTROOM_ROOT="$PWD/lightroom" uv run --directory unpacked --no-dev python -m lightroom_mcp_custom.installer
+          test -f lightroom/Modules/LightroomMCPCustom.lrplugin/Info.lua
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-files
+          path: dist/
+
+  homebrew:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          brew tap adlt92/lightroom "$GITHUB_WORKSPACE"
+          brew install adlt92/lightroom/lightroom-classic-mcp
+          brew test adlt92/lightroom/lightroom-classic-mcp
+          LIGHTROOM_ROOT="$PWD/lightroom" lightroom-classic-mcp-install --client none

@@ -10,7 +10,6 @@ import unicodedata
 from pathlib import Path
 from typing import Any, Literal
 
-
 from .. import images
 from ..runtime import LONG_TIMEOUT_S, READ_ONLY, call, call_on, text, tool
 from ..sdk import Image

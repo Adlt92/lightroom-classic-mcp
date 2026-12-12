@@ -1,0 +1,48 @@
+{
+  "manifest_version": "0.4",
+  "name": "lightroom-classic-mcp",
+  "display_name": "Lightroom Classic",
+  "version": "__VERSION__",
+  "description": "Look at, sort, edit and export photos in Adobe Lightroom Classic",
+  "long_description": "Controls Lightroom Classic 13.3 or later on this computer, through a plugin that this extension installs. Quit and reopen Lightroom once after installing or updating it. Independent of Adobe.",
+  "author": { "name": "Adlt92", "url": "https://github.com/Adlt92" },
+  "repository": { "type": "git", "url": "https://github.com/Adlt92/lightroom-classic-mcp" },
+  "homepage": "https://github.com/Adlt92/lightroom-classic-mcp",
+  "support": "https://github.com/Adlt92/lightroom-classic-mcp/issues",
+  "license": "MIT",
+  "keywords": ["lightroom", "photography", "photo editing"],
+  "server": {
+    "type": "uv",
+    "entry_point": "src/lightroom_mcp_custom/server.py",
+    "mcp_config": {
+      "command": "uv",
+      "args": ["run", "--directory", "${__dirname}", "--no-dev", "lightroom-classic-mcp"],
+      "env": {
+        "LIGHTROOM_INSTALL_PLUGIN": "1",
+        "LIGHTROOM_MCP_READ_ONLY": "${user_config.read_only}",
+        "LIGHTROOM_MCP_TOOLSETS": "${user_config.toolsets}"
+      }
+    }
+  },
+  "user_config": {
+    "read_only": {
+      "type": "boolean",
+      "title": "Read only",
+      "description": "Claude can look at the photos and the catalog, and change nothing.",
+      "default": false,
+      "required": false
+    },
+    "toolsets": {
+      "type": "string",
+      "title": "Groups of tools",
+      "description": "all, or a list such as core,develop,masks. Groups: core, develop, metadata, organize, masks, ai, output, capture.",
+      "default": "all",
+      "required": false
+    }
+  },
+  "tools_generated": true,
+  "compatibility": {
+    "platforms": ["darwin", "win32"],
+    "runtimes": { "python": ">=3.10" }
+  }
+}

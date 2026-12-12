@@ -14,7 +14,7 @@ workflows without touching the catalog database directly.
 
 This is an independent fork of
 [4xiomdev/lightroom-classic-mcp](https://github.com/4xiomdev/lightroom-classic-mcp),
-version 0.7.0. See [What This Fork Changes](#what-this-fork-changes).
+version 0.8.0. See [What This Fork Changes](#what-this-fork-changes).
 
 This project is not affiliated with or endorsed by Adobe.
 

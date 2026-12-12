@@ -15,6 +15,12 @@ OLD_COPIES=(
   "$LIGHTROOM_ROOT/Plugins/LightroomMCPCustom.lrplugin"
 )
 
+if diff -rq "$PLUGIN_SRC" "$DESTINATION" >/dev/null 2>&1 \
+  && [[ ! -d "${OLD_COPIES[0]}" && ! -d "${OLD_COPIES[1]}" ]]; then
+  echo "The plugin is already up to date."
+  exit 0
+fi
+
 # Copy first, then swap, so a failed copy leaves the installed plugin as it was.
 mkdir -p "$(dirname "$DESTINATION")"
 STAGING="$DESTINATION.installing"

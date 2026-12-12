@@ -1,12 +1,10 @@
 class LightroomClassicMcp < Formula
-  include Language::Python::Virtualenv
-
   desc "MCP bridge for Adobe Lightroom Classic on macOS"
-  homepage "https://github.com/4xiomdev/lightroom-classic-mcp"
-  url "https://github.com/4xiomdev/lightroom-classic-mcp/releases/download/v0.4.0/lightroom-classic-mcp-0.4.0-source.zip"
+  homepage "https://github.com/Adlt92/lightroom-classic-mcp"
+  url "https://github.com/Adlt92/lightroom-classic-mcp/releases/download/v0.8.0/lightroom-classic-mcp-0.8.0-source.zip"
   sha256 "3698c1a63726e660f010dac2c94406fae83304b53a73cbebcde571b783d22db3"
   license "MIT"
-  head "https://github.com/4xiomdev/lightroom-classic-mcp.git", branch: "main"
+  head "https://github.com/Adlt92/lightroom-classic-mcp.git", branch: "main"
 
   depends_on "python@3.12"
 
