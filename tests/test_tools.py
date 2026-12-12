@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import use
+from conftest import either, shown, use
 from lua_plugin import LuaPlugin
 from PIL import Image, ImageDraw, ImageFilter
 
@@ -53,7 +53,7 @@ async def test_every_tool_says_whether_it_writes(lr: LuaPlugin) -> None:
     for tool in await mcp.list_tools():
         assert tool.description, tool.name
         assert tool.annotations is not None
-    readers = {t.name for t in await mcp.list_tools() if t.annotations.readOnlyHint}
+    readers = {t.name for t in await mcp.list_tools() if either(t.annotations, "readOnlyHint")}
     for path in (SOURCES / "tools").glob("*.py"):
         for body in path.read_text().split("@tool(")[1:]:
             name = re.search(r"async def (\w+)", body).group(1)
@@ -127,7 +127,7 @@ async def test_previews_are_images(lr: LuaPlugin, monkeypatch: pytest.MonkeyPatc
         return {"previews": [photo, {"local_id": 2, "error": "offline"}], "remaining_ids": [3]}
 
     monkeypatch.setattr(core, "call_on", previews)
-    content = await mcp.call_tool("get_photo_previews", {"local_ids": [1, 2, 3]})
+    content = await shown("get_photo_previews", local_ids=[1, 2, 3])
     assert [item.type for item in content] == ["text", "image", "text", "text"]
     with Image.open(io.BytesIO(base64.b64decode(content[1].data))) as image:
         assert max(image.size) == 512
@@ -188,7 +188,7 @@ async def test_misspelled_argument_is_refused() -> None:
     with pytest.raises(Exception, match="local_id"):
         await mcp.call_tool("set_rating", {"rating": 3, "local_id": [1]})
     for tool in await mcp.list_tools():
-        assert tool.inputSchema["additionalProperties"] is False, tool.name
+        assert either(tool, "inputSchema")["additionalProperties"] is False, tool.name
 
 
 async def test_misspelled_batch_key_is_refused() -> None:

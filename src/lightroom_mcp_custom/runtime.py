@@ -2,16 +2,15 @@
 
 from __future__ import annotations
 
+import functools
 import logging
 import os
 import time
 from collections.abc import Callable
 from typing import Any
 
-from mcp.server.fastmcp import FastMCP
-from mcp.types import ToolAnnotations
-
 from .bridge import AsyncLightroomBridge, BridgeConfig, BridgeError
+from .sdk import Server, ToolAnnotations, ToolError
 from .validators import validate_local_ids
 
 LOG_LEVEL = os.getenv("LIGHTROOM_MCP_LOG_LEVEL", "INFO").upper()
@@ -92,14 +91,14 @@ user does the rest.
 - AI tools, point colors and Auto open the photo in Develop, so the user sees Lightroom move.
 """
 
-mcp = FastMCP(name="lightroom-classic-mcp", instructions=INSTRUCTIONS)
+mcp = Server(name="lightroom-classic-mcp", instructions=INSTRUCTIONS)
 bridge = AsyncLightroomBridge(BridgeConfig(read_only=READ_ONLY))
 
 
 def _refuse_unknown_arguments(name: str) -> None:
     """Make a misspelled argument an error.
 
-    FastMCP drops it without a word, so a wrong spelling of local_ids would change
+    The mcp package drops it without a word, so a wrong spelling of local_ids would change
     the selected photos instead.
     """
     registered = mcp._tool_manager.get_tool(name)
@@ -109,6 +108,19 @@ def _refuse_unknown_arguments(name: str) -> None:
     model.model_config["extra"] = "forbid"
     model.model_rebuild(force=True)
     registered.parameters["additionalProperties"] = False
+
+
+def _with_clear_errors(function: Callable[..., Any]) -> Callable[..., Any]:
+    """Let the client read why a tool failed: mcp 2 hides every other error."""
+
+    @functools.wraps(function)
+    async def run(*args: Any, **kwargs: Any) -> Any:
+        try:
+            return await function(*args, **kwargs)
+        except (RuntimeError, ValueError, OSError) as exc:
+            raise ToolError(str(exc)) from exc
+
+    return run
 
 
 def tool(
@@ -123,7 +135,7 @@ def tool(
             annotations = ToolAnnotations(
                 readOnlyHint=not write, destructiveHint=destructive, openWorldHint=False
             )
-            mcp.tool(annotations=annotations, **options)(function)
+            mcp.tool(annotations=annotations, **options)(_with_clear_errors(function))
             _refuse_unknown_arguments(function.__name__)
         return function
 

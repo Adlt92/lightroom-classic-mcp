@@ -10,12 +10,12 @@ from contextlib import suppress
 from pathlib import Path
 from typing import Any, Literal
 
-from mcp.server.fastmcp import Image as Picture
 from PIL import Image
 
 from .. import geometry, layouts, matching, xmp
 from ..previews import preview
 from ..runtime import LONG_TIMEOUT_S, call, each_photo, targets, text, tool
+from ..sdk import Image as Picture
 from ..validators import validate_develop_settings
 from .develop import APPLY_TIMEOUT_S
 from .masks import _frame

@@ -8,11 +8,11 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from conftest import use
 from PIL import Image, ImageCms
 from PIL.PdfParser import PdfParser
 
 from lightroom_mcp_custom import export_presets, images, layouts, runtime
-from lightroom_mcp_custom.server import mcp
 
 
 class ExportingBridge:
@@ -47,10 +47,6 @@ def lr(monkeypatch: pytest.MonkeyPatch) -> ExportingBridge:
     bridge = ExportingBridge()
     monkeypatch.setattr(runtime, "bridge", bridge)
     return bridge
-
-
-async def use(tool: str, /, **arguments: Any) -> Any:
-    return (await mcp.call_tool(tool, arguments))[1]
 
 
 def pdf_pages(path: str) -> int:

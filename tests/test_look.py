@@ -8,12 +8,11 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import plain, use
+from conftest import plain, shown, use
 from lua_plugin import LuaPlugin
 from PIL import Image
 
 from lightroom_mcp_custom import geometry, masks, matching, xmp
-from lightroom_mcp_custom.server import mcp
 from lightroom_mcp_custom.tools import look
 
 
@@ -140,16 +139,14 @@ async def test_matching_a_series_goes_to_its_middle(lr: LuaPlugin, eyes: None) -
 async def test_comparing_puts_the_photo_back(
     lr: LuaPlugin, eyes: None, profiles: None
 ) -> None:
-    content = await mcp.call_tool(
+    content = await shown(
         "compare_edits",
-        {
-            "local_id": 1,
-            "variants": [
-                {"label": "Bright", "settings": {"Exposure": 1}},
-                {"profile": "Mono 1"},
-                {"label": "Gone", "preset_uuid": "nope"},
-            ],
-        },
+        local_id=1,
+        variants=[
+            {"label": "Bright", "settings": {"Exposure": 1}},
+            {"profile": "Mono 1"},
+            {"label": "Gone", "preset_uuid": "nope"},
+        ],
     )
     with Image.open(io.BytesIO(base64.b64decode(content[0].data))) as sheet:
         assert sheet.width > 900  # the photo as it is, and the two that worked

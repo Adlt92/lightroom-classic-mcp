@@ -25,8 +25,8 @@ classifiers = [
   "Topic :: Software Development :: Libraries :: Python Modules",
 ]
 dependencies = [
-  # mcp 2.x renamed mcp.server.fastmcp, which server.py is built on.
-  "mcp>=1.10,<2",
+  # sdk.py holds what differs between versions 1 and 2.
+  "mcp>=1.10,<3",
   "anyio",
   "pillow>=10",
   "pydantic>=2",

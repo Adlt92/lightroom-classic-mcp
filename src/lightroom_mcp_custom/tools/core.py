@@ -10,10 +10,10 @@ import unicodedata
 from pathlib import Path
 from typing import Any, Literal
 
-from mcp.server.fastmcp import Image
 
 from .. import images
 from ..runtime import LONG_TIMEOUT_S, READ_ONLY, call, call_on, text, tool
+from ..sdk import Image
 
 PREVIEW_TIMEOUT_S = 60.0
 # One preview call covers 12 photos, so this many photos take about 10 calls.

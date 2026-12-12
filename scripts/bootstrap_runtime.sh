@@ -63,7 +63,7 @@ if ! is_compatible "$VENV_PYTHON"; then
 fi
 
 # Import what the server imports: an installed but incompatible mcp must be replaced too.
-if ! "$VENV_PYTHON" -c "from mcp.server.fastmcp import FastMCP; import anyio, PIL, pydantic" >/dev/null 2>&1
+if ! PYTHONPATH="$PROJECT_DIR/src" "$VENV_PYTHON" -c "from lightroom_mcp_custom import sdk; import anyio, PIL, pydantic" >/dev/null 2>&1
 then
   "$VENV_PYTHON" -m pip install --quiet --upgrade pip >&2
   "$VENV_PYTHON" -m pip install --quiet -e "$PROJECT_DIR" >&2
