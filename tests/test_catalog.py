@@ -43,11 +43,11 @@ async def test_duplicates(lr: LuaPlugin) -> None:
 async def test_missing_files(lr: LuaPlugin, tmp_path: Path) -> None:
     here = tmp_path / "a.dng"
     here.touch()
-    lr.run(f"world.photos[1].raw.path = '{here}'")
+    lr.run(f"world.photos[1].raw.path = '{here.as_posix()}'")
     lr.run("world.photos[2].raw.path = '/Volumes/No Such Disk 42/b.dng'")
     found = await use("find_missing_files")
     assert [photo["local_id"] for photo in found["missing"]] == [3]
-    assert found["offline"] == {"/Volumes/No Such Disk 42": 1}
+    assert found["offline"] == {str(Path("/Volumes/No Such Disk 42")): 1}
 
 
 async def test_keywords(lr: LuaPlugin) -> None:

@@ -378,16 +378,23 @@ class AsyncLightroomBridge:
             LOGGER.debug("Port file not readable yet: %s", exc)
             return None
 
+    async def _dial(self, port: int) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
+        # Windows tries a closed port again for two seconds before it says no.
+        limit = min(1.0, self.config.connect_timeout_s)
+        try:
+            return await asyncio.wait_for(
+                asyncio.open_connection(self.config.host, port, limit=STREAM_LIMIT), limit
+            )
+        except asyncio.TimeoutError as exc:
+            raise ConnectionRefusedError(f"nothing answers on port {port}") from exc
+
     async def _open(self, send_port: int, receive_port: int, token: str | None) -> _Connection:
-        host = self.config.host
         # Plugin's "send" socket -> we read responses/events from it.
-        rx_reader, rx_writer = await asyncio.open_connection(host, send_port, limit=STREAM_LIMIT)
+        rx_reader, rx_writer = await self._dial(send_port)
         try:
             # Plugin's "receive" socket -> we write requests to it, and may also
             # receive protocol acks or replies on it.
-            tx_reader, tx_writer = await asyncio.open_connection(
-                host, receive_port, limit=STREAM_LIMIT
-            )
+            tx_reader, tx_writer = await self._dial(receive_port)
         except OSError:
             await _close_writer(rx_writer)
             raise

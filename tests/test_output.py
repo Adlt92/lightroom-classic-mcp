@@ -99,7 +99,7 @@ async def test_slideshow_is_one_safe_file(lr: ExportingBridge, tmp_path: Path) -
         "create_slideshow", destination=str(tmp_path / "s.html"), local_ids=[2, 1],
         title="A & B", captions="title", music=str(music),
     )
-    page = Path(made["file"]).read_text()
+    page = Path(made["file"]).read_text(encoding="utf-8")
     assert page.count("<figure>") == 2 and "data:audio/mpeg;base64,SUQz" in page
     assert "A &amp; B" in page and "&lt;b&gt;Été 2" in page and "<b>Été" not in page
     assert page.index("Été 2") < page.index("Été 1")
@@ -183,7 +183,7 @@ async def test_web_gallery(lr: ExportingBridge, tmp_path: Path) -> None:
     )
     folder = Path(made["file"]).parent
     assert folder == tmp_path / "site 2" and list(taken.iterdir()) == [taken / "mine.txt"]
-    page = (folder / "index.html").read_text()
+    page = (folder / "index.html").read_text(encoding="utf-8")
     assert "A &amp; B" in page and "&lt;b&gt;Été 2" in page and "<b>Été" not in page
     assert sorted(path.name for path in (folder / "photos").iterdir()) == ["001.jpg", "002.jpg"]
 
@@ -229,10 +229,10 @@ async def test_several_exports(
 async def test_saving_an_export_preset(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("LIGHTROOM_EXPORT_PRESETS", str(tmp_path))
     name = 'Été "web" \\ 1/2'
-    await use("create_export_preset", name=name, long_edge=2048, folder="/Volumes/SSD/é")
+    await use("create_export_preset", name=name, long_edge=2048, folder=str(tmp_path / "é"))
     found = export_presets.find(name)
     assert found["settings"]["LR_size_maxWidth"] == 2048
-    assert found["destination"] == "/Volumes/SSD/é"
+    assert found["destination"] == str(tmp_path / "é")
     with pytest.raises(Exception, match="already called"):
         await use("create_export_preset", name=name)
 
