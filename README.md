@@ -233,7 +233,8 @@ lost. Edits wait for the end, for 20 seconds at most, then say so.
 
 ### Not Supported Yet
 
-Templates for Lightroom's Print module, masks of one chosen person and more are planned. The full list, with what no plugin can do, is in [docs/ROADMAP.md](docs/ROADMAP.md).
+[docs/ROADMAP.md](docs/ROADMAP.md) shows it all like a kanban board: in production, finished, in
+progress, blocked, to do and ideas.
 
 ## What This Fork Changes
 
