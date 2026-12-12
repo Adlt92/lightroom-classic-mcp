@@ -20,51 +20,47 @@ Classic as far as a plugin can, without giving up safety. Each item is marked:
 
 ## 2. Masks and retouching
 
-- [ ] Linear and radial gradients, brushes (**Format**)
-- [ ] People, their parts, and landscape masks (**Format**)
-- [ ] Luminance, color and depth ranges with chosen values (**Format**)
-- [ ] Add, subtract and intersect any two mask parts; rename, copy and hide masks
-- [ ] Curves and point color inside a mask (**SDK**)
-- [ ] The same mask on many photos, recomputed for each (**Format**)
-- [ ] Edit and delete Remove spots, find dust (**SDK** for existing spots)
-- [ ] Delete empty masks (**SDK** 14.0)
+Done in 0.7.0: gradients, brushes, luminance, color and depth ranges, people and their parts,
+landscape, adding, subtracting and intersecting parts, curves and precise colors, hiding,
+renaming, duplicating, copying to other photos, deleting empty masks, opacity and deletion of
+Remove spots. What is left:
+
+- [ ] Color ranges with several samples: Lightroom 16.0.1 crashes when a plugin writes one
+- [ ] Masks of one chosen person, or of one object. The stored format points at them by place (**Format**)
+- [ ] Depth ranges checked on a photo with a depth map
+- [ ] Find dust and propose spots (**Own**)
 
 ## 3. Develop
 
-- [ ] Crop to a ratio, straighten, Upright, with named tools (**SDK**)
-- [ ] Choose a color profile, and its strength
-- [ ] Curve tools per channel with ready shapes; parametric curve
-- [ ] Match the look of a reference photo, not only copy its sliders (**Own**)
-- [ ] Even out exposure and white balance over a series (**Own**)
-- [ ] Compare two presets, or a photo and a preset; preview a preset before applying it
-- [ ] Show presets made here in the Presets panel; export and import preset files
-- [ ] Change the process version; edit, list and remove point colors
-- [ ] Learn from the user's own edits: usual values by camera and ISO (**Own**)
+Done in 0.7.0: crop, straighten, Upright, profiles and their strength, ready curves, matching a
+reference and evening out a series, comparing edits and presets, preset files in both directions,
+process version, editing point colors, the user's usual values. What is left:
+
+- [ ] Guided Upright with lines given by the assistant (**Format**)
+- [ ] Match more than light and balance: contrast, saturation, colors of the shadows and highlights (**Own**)
+- [ ] Choose the subject that counts when matching, such as skin (**Own**)
 
 ## 4. Catalog
 
-- [ ] Rename and move collections; change the rules of a smart collection (**SDK**)
-- [ ] Quick Collection, target collection, library filters (**SDK**)
-- [ ] Rename keywords, synonyms, keyword sets; remove a whole branch
-- [ ] Remove photos from the catalog, never from the disk (**SDK** 14.3)
-- [ ] Build and delete smart previews (**SDK**)
-- [ ] Import with a preset, metadata and a target collection; import by the settings used last (**SDK**)
-- [ ] Find duplicates over the whole catalog; missing files (**Own**)
-- [ ] Metadata presets, copyright on a batch, capture time, place names from GPS, GPX tracks
-- [ ] Keywords and captions written from what the assistant sees, for the user to accept (**Own**)
-- [ ] Private notes and scores from a culling session (**SDK**)
-- [ ] Catalog report: cameras, lenses, focal lengths, ratings by year (**Own**)
+Done in 0.7.0: renaming and moving collections, rules of smart collections, library filters and
+sources, renaming keywords and synonyms, removing photos from the catalog, smart previews,
+importing with presets, duplicates, missing files, metadata presets on import, copying metadata,
+GPX tracks, private notes, the catalog report. What is left:
+
+- [ ] Keyword sets; place names from GPS
+- [ ] Duplicates that look alike but are different files (**Own**)
+- [ ] Find the new place of missing files. The plugin cannot relink them: it would only say where they are (**Own**)
 
 ## 5. Output
 
-- [ ] Publish services: list, fill and publish collections (**SDK**)
-- [ ] Create export presets; watermark; several sizes in one go
-- [ ] Book: bleed and crop marks, full-bleed and double pages, text pages, print profiles (**Own**)
-- [ ] Print: packages with several sizes on a sheet, ICC profile, print sharpening (**Own**)
+Done in 0.7.0: publish services, export presets, watermarks, several exports at once, books with
+bleed, crop marks, double pages and text, ICC profiles, print packages, web gallery, video,
+Photoshop and other applications. What is left:
+
 - [ ] Templates for Lightroom's Print and Slideshow modules, written as files (**Format**)
-- [ ] Slideshow as a video, with slow zooms and cuts on the beat (**Own**)
-- [ ] Web gallery (**Own**)
-- [ ] Hand a photo to Photoshop and bring it back
+- [ ] A separate cover with its spine, as printing companies ask (**Own**)
+- [ ] Videos cut on the beat of the music (**Own**)
+- [ ] Sharpening for print in the files this server makes
 
 ## 6. Shooting and other systems
 
@@ -80,6 +76,7 @@ No function was found for these in Lightroom Classic 16.0.1:
 - naming people in the People view
 - Lightroom's own Assisted Culling and its blemish correction
 - clearing the history of a photo
+- changing the capture time, deleting a keyword, finding the file of a missing photo again
 
 Driving the screen could do some of them. It breaks easily and depends on the language of
 Lightroom, so it is left out on purpose.

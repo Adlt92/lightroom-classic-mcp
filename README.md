@@ -2,6 +2,9 @@
 
 ![Lightroom Classic MCP banner](assets/readme-banner.png)
 
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Release](https://img.shields.io/github/v/release/Adlt92/lightroom-classic-mcp)](https://github.com/Adlt92/lightroom-classic-mcp/releases)
+
 Agentic professional photo editing for **Adobe Lightroom Classic on macOS**.
 
 This project combines a Lightroom Classic plugin bundle and a Python MCP server
@@ -11,7 +14,7 @@ workflows without touching the catalog database directly.
 
 This is an independent fork of
 [4xiomdev/lightroom-classic-mcp](https://github.com/4xiomdev/lightroom-classic-mcp),
-version 0.6.0. See [What This Fork Changes](#what-this-fork-changes).
+version 0.7.0. See [What This Fork Changes](#what-this-fork-changes).
 
 This project is not affiliated with or endorsed by Adobe.
 
@@ -136,19 +139,39 @@ measurements, the main sliders and starting points, and changes nothing.
 
 ## Tools
 
-94 tools in seven sets. Choose some with `LIGHTROOM_MCP_TOOLSETS`.
+141 tools in seven sets. Choose some with `LIGHTROOM_MCP_TOOLSETS`: a shorter list costs the
+assistant less to read.
 
 | Set | What it does |
 | --- | --- |
 | `core` (always on) | Previews, reviews, search, folders, selection, photo measurements, culling suggestions, undo |
-| `develop` | Every develop setting, tone curves, snapshots, copying a look, Auto, reset, presets: list, read, apply with an amount, create |
-| `metadata` | Stars, flags, labels, keywords, text fields, GPS, rotation |
-| `organize` | Collections, smart collections, virtual copies, import, export with your own export presets |
-| `masks` | Subject, sky and background masks, their sliders, invert, delete |
-| `ai` | Denoise, Raw Details, Super Resolution, reflections, passers-by, lens blur, point color |
-| `output` | Contact sheets and print pages, photo books, slideshows, opening Lightroom's modules |
+| `develop` | Every develop setting, crop and straighten, Upright, profiles with their strength, tone curves with ready shapes, snapshots, copying a look, Auto, reset, presets and preset files, side-by-side comparisons, matching a series, your usual values |
+| `metadata` | Stars, flags, labels, keywords and synonyms, text fields, GPS, GPX tracks, rotation, private notes |
+| `organize` | Collections, smart collections, virtual copies, import, export with your own export presets, library filters, catalog report, duplicates, missing files, smart previews, removing photos from the catalog |
+| `masks` | Gradients, brushes, color and luminance ranges, subject, sky, background, people, landscape; add, subtract, intersect; sliders, curves, precise colors; copying masks to other photos |
+| `ai` | Denoise, Raw Details, Super Resolution, reflections, passers-by, lens blur, point color, retouching spots |
+| `output` | Contact sheets, prints at exact sizes, photo books, web galleries, slideshows, videos, several exports at once, export presets, publish services, Photoshop |
 
 Glow, Projection and HDR, new in recent versions, are ordinary develop settings.
+
+### Masks
+
+`create_mask` builds a whole mask in one call, on one photo or many, without opening Develop.
+Parts are placed on the photo as you see it, from 0 to 1:
+
+```json
+{
+  "parts": [
+    {"type": "sky"},
+    {"type": "linear", "start": [0.5, 0], "end": [0.5, 0.4], "mode": "intersect"}
+  ],
+  "settings": {"Exposure": -0.5, "Dehaze": 15}
+}
+```
+
+Adobe does not document how masks are stored. So the plugin only writes them in Lightroom
+Classic 15 and 16 with process version 15.4, reads them back, and puts the previous masks back
+when Lightroom did not keep the new ones.
 
 ### Books, Prints And Slideshows
 
@@ -156,18 +179,25 @@ Plugins cannot fill Lightroom's Book module, change a print layout or press Prin
 server makes the files itself, from photos that Lightroom renders with their edits:
 
 - `create_contact_sheet`: a PDF or JPEG pages, from a grid of thumbnails to one print per page
-- `create_photo_book`: a PDF with a cover, where the assistant chooses which photos share a page. Photos are never cropped
+- `create_print_package`: photos at exact sizes to cut out, such as one 10x15 and eight identity photos
+- `create_photo_book`: a PDF with a cover, text pages, full-page photos and photos over two pages, with the bleed and crop marks a printing company asks for
+- `create_web_gallery`: a folder to put on any web server
 - `create_slideshow`: one HTML file that plays offline, with music if you give it a file
-- `open_lightroom_module`: selects the photos and opens Print, Book or Slideshow, for you to finish there
+- `create_video_slideshow`: an MP4 with fades, slow zooms and music. It needs ffmpeg: `brew install ffmpeg`
+- `open_lightroom_module`: puts the photos in a collection and opens Print, Book or Slideshow, for you to finish there
+
+Contact sheets, prints and books can be converted to the ICC profile of a printer and paper.
+
+### Presets
+
+`create_lightroom_preset` makes a preset that works at once, but Lightroom does not show it in
+its Presets panel. `create_preset_file` makes one that the panel shows after a restart, and that
+you can share.
 
 ### Not Supported Yet
 
-Gradient, brush, people and landscape masks, removing photos from the catalog, publish
-services, tethered shooting and more are planned. The full list, with what no plugin can do,
-is in [docs/ROADMAP.md](docs/ROADMAP.md).
-
-Presets made by `create_lightroom_preset` work at once, but Lightroom does not show them in
-its Presets panel.
+Tethered shooting, jobs in the background, templates for Lightroom's Print module and more are
+planned. The full list, with what no plugin can do, is in [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## What This Fork Changes
 
@@ -210,6 +240,18 @@ Save a look:
 Save the look of the active photo as a preset called "Concert chaud", then apply it at 70% to the selected photos.
 ```
 
+Choose between looks:
+
+```text
+Show me the active photo with four different looks side by side, then apply the one I pick.
+```
+
+Even out a series:
+
+```text
+Give the selected photos the same brightness and white balance as the active one.
+```
+
 Restore if needed:
 
 ```text
@@ -241,7 +283,7 @@ More detail: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 ## Requirements
 
 - macOS
-- Adobe Lightroom Classic 13.3 or later. Denoise needs 15.3, Glow and Projection need 16.0.
+- Adobe Lightroom Classic 13.3 or later. Masks made by `create_mask` need 15 or 16, Denoise needs 15.3, Glow and Projection need 16.0.
 - Python `3.10+`
 - An MCP client that can launch a local command
 
@@ -344,6 +386,7 @@ Optional environment variables:
 - `LIGHTROOM_MCP_READ_ONLY=1` hides every tool that changes something, and blocks those commands
 - `LIGHTROOM_MCP_TOOLSETS=develop,masks` offers only these sets, plus `core`
 - `LIGHTROOM_MCP_PORT_FILE=/custom/path` overrides where the server looks for the plugin
+- `LIGHTROOM_FFMPEG=/custom/ffmpeg` overrides the ffmpeg used for videos
 - `LIGHTROOM_VENV_DIR=/custom/venv/path` overrides the Python runtime location
 - `LIGHTROOM_BOOTSTRAP_PYTHON=python3.12` chooses the Python executable used for venv creation
 
@@ -401,3 +444,8 @@ Homebrew release notes and packaging guidance live in [docs/DISTRIBUTION.md](doc
   pull request 9.
 - [Automaat/lightroom-mcp](https://github.com/Automaat/lightroom-mcp) is the source of several
   plugin parts. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+## License
+
+[MIT](LICENSE). The original project is © 4xiom, and parts of the plugin are © 2026 Marcin
+Skalski, under the same license: see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
