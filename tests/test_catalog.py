@@ -9,6 +9,7 @@ from conftest import use
 from lua_plugin import LuaPlugin
 
 from lightroom_mcp_custom import gpx
+from lightroom_mcp_custom.tools import sharing
 
 
 def shoot(lr: LuaPlugin, number: int, time: str, **raw: object) -> None:
@@ -194,7 +195,10 @@ async def test_spots(lr: LuaPlugin) -> None:
     assert (await use("delete_retouch_spot", index=1, local_ids=[1], confirm=True))["spots_left"] == 1
 
 
-async def test_modules_show_only_the_photos_asked(lr: LuaPlugin) -> None:
+async def test_modules_show_only_the_photos_asked(
+    lr: LuaPlugin, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sharing, "_photoshop_missing", lambda: False)
     for ids in ([1, 2], [3]):
         done = await use("open_lightroom_module", module="print", local_ids=ids)
         assert done["collection"] == "MCP Output"
@@ -202,3 +206,9 @@ async def test_modules_show_only_the_photos_asked(lr: LuaPlugin) -> None:
     assert lr.get("world.module") == "print"
     await use("edit_in_photoshop", local_id=2)
     assert lr.get("world.photoshop") == 2
+
+
+async def test_photoshop_must_be_there(lr: LuaPlugin, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(sharing, "_photoshop_missing", lambda: True)
+    with pytest.raises(Exception, match="not installed"):
+        await use("edit_in_photoshop", local_id=1)

@@ -42,18 +42,30 @@ function Photo:applyDevelopSettings(settings, history)
         elseif self.settings[key] ~= nil then self.settings[key] = copy(value) end
     end
 end
--- Lightroom gives IDs, rewrites the color samples, and drops a mask it dislikes.
-function world.storeMasks(groups)
-    local kept = {}
-    for _, group in ipairs(copy(groups)) do
-        assert(#(group.CorrectionMasks or {}) > 0, "Lightroom crashes on a mask without parts")
+-- Lightroom first repeats what was sent. A moment later it gives IDs and leaves out sliders
+-- at rest. It drops a mask it dislikes.
+local unsettled = {}
+local function settleMasks()
+    for _, group in ipairs(unsettled) do
         world.ids = (world.ids or 0) + 1
         group.CorrectionID = group.CorrectionID or ("C" .. world.ids)
+        if group.LocalColorGradeBlending == 50 then group.LocalColorGradeBlending = nil end
+        if group.LocalCurveRefineSaturation == 100 then group.LocalCurveRefineSaturation = nil end
         for _, part in ipairs(group.CorrectionMasks) do
             world.ids = world.ids + 1
             part.MaskID = part.MaskID or ("P" .. world.ids)
         end
-        if not world.maskRefused then table.insert(kept, group) end
+    end
+    unsettled = {}
+end
+function world.storeMasks(groups)
+    local kept = {}
+    for _, group in ipairs(copy(groups)) do
+        assert(#(group.CorrectionMasks or {}) > 0, "Lightroom crashes on a mask without parts")
+        if not world.maskRefused then
+            table.insert(kept, group)
+            table.insert(unsettled, group)
+        end
     end
     return kept
 end
@@ -415,7 +427,10 @@ function Photo:getPropertyForPlugin(_, key) return self.notes and self.notes[key
 function Photo:deleteSmartPreview() self:requireGate(); self.smart = false end
 
 local function join(a, b) return a:gsub("/$", "") .. "/" .. b end
-local function tick(seconds) world.clock = world.clock + (seconds or 0) end
+local function tick(seconds)
+    world.clock = world.clock + (seconds or 0)
+    settleMasks()
+end
 
 world.sdk = {
     LrApplication = {

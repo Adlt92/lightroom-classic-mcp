@@ -472,10 +472,16 @@ def group(
         component(part, frame, first=index == 0, preview=preview)
         for index, part in enumerate(parts)
     ]
+    # Lightroom writes no color grading when there is none.
+    resting = {
+        field: RESTING.get(slider, 0)
+        for slider, (field, *_) in SLIDERS.items()
+        if not slider.startswith("ColorGrade")
+    }
     return {
         "What": "Correction", "CorrectionActive": True, "CorrectionAmount": 1,
         "CorrectionName": name or made[0]["MaskName"], "CorrectionMasks": made,
-        **{field: RESTING.get(name, 0) for name, (field, *_) in SLIDERS.items()}, **fields,
+        **resting, **fields,
     }  # fmt: skip
 
 

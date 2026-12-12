@@ -121,6 +121,13 @@ async def test_matching_finds_the_sliders_of_the_reference(lr: LuaPlugin, eyes: 
     assert lr.get("world.photos[2].settings.Tint") == pytest.approx(30, abs=7)
 
 
+async def test_matching_leaves_the_balance_of_black_and_white(lr: LuaPlugin, eyes: None) -> None:
+    lr.run("world.photos[1].settings.Temperature = 3500")
+    lr.run("world.photos[2].settings.ConvertToGrayscale = true")
+    done = await use("match_photos", local_ids=[2], reference_id=1, white_balance=True)
+    assert "Temperature" not in done["photos"][0]["settings"]
+
+
 async def test_matching_a_series_goes_to_its_middle(lr: LuaPlugin, eyes: None) -> None:
     for number, value in enumerate((-1, 0.5, 0.6), start=1):
         lr.run(f"world.photos[{number}].settings.Exposure2012 = {value}")

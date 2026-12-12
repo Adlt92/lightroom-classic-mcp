@@ -36,6 +36,13 @@ async def test_a_mask_is_written_and_read_back(lr: LuaPlugin) -> None:
     assert lr.get("world.module") == "library"
 
 
+async def test_sliders_that_lightroom_leaves_out_at_rest(lr: LuaPlugin) -> None:
+    grading = {"ColorGradeShadowHue": 220, "ColorGradeShadowSat": 40, "ColorGradeBlending": 50}
+    mask = await made(parts=[SKY], settings=grading)
+    assert mask["mask_id"] and mask["parts"][0]["part_id"]
+    assert mask["settings"] == {"ColorGradeShadowHue": 220, "ColorGradeShadowSat": 40}
+
+
 async def test_nothing_found_puts_the_masks_back(lr: LuaPlugin) -> None:
     await made(parts=[{**LINE, "mode": "add"}], name="Keep")
     lr.run("world.nothingFound = true")

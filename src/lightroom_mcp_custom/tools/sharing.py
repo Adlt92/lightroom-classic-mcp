@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import re
+import subprocess
+import sys
 import tempfile
 from pathlib import Path
 from typing import Any, Literal
@@ -238,12 +240,26 @@ async def publish_collection(collection_id: int, confirm: bool = False) -> dict[
 # ── Other applications ───────────────────────────────────────────
 
 
+def _photoshop_missing() -> bool:
+    """Say whether this Mac has no Photoshop. Elsewhere there is no simple way to know."""
+    if sys.platform != "darwin":
+        return False
+    found = subprocess.run(
+        ["/usr/bin/mdfind", "kMDItemCFBundleIdentifier == 'com.adobe.Photoshop*'"],
+        capture_output=True, text=True, timeout=20, check=False,
+    )  # fmt: skip
+    return found.returncode == 0 and not found.stdout.strip()
+
+
 @tool("output", write=True)
 async def edit_in_photoshop(local_id: int | None = None) -> dict[str, Any]:
     """Open one photo in Photoshop with its edits, as Lightroom's own menu does.
 
     Saving in Photoshop adds the result to the catalog, next to the original.
     """
+    # Lightroom says nothing when there is no Photoshop.
+    if await to_thread.run_sync(_photoshop_missing):
+        raise RuntimeError("Photoshop is not installed on this Mac. For another editor, use open_in_app.")
     return await call_on("view.edit_in_photoshop", None if local_id is None else [local_id])
 
 

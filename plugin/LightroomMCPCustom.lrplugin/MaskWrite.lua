@@ -26,6 +26,8 @@ local DERIVED = {
     MaskID = true, MaskSyncID = true, CorrectionID = true, CorrectionSyncID = true, MaskValue = true,
     CorrectionReferenceX = true, CorrectionReferenceY = true, Dabs = true, Flipped = true, MaskName = true,
 }
+-- Sliders that do not rest at 0. Lightroom leaves them out then, once the photo is in Develop.
+local AT_REST = { LocalColorGradeBlending = 50, LocalCurveRefineSaturation = 100 }
 -- Values that Lightroom stores as text.
 local TEXT_NUMBERS = { LumRange = true, DepthRange = true, PointModels = true }
 
@@ -99,7 +101,7 @@ local function different(wanted, actual, name)
     end
     -- Lightroom leaves out what is at rest.
     if actual == nil then
-        return not (wanted == false or wanted == 0)
+        return not (wanted == false or wanted == (AT_REST[name] or 0))
     end
     return wanted ~= actual
 end
@@ -147,7 +149,19 @@ local function store(photo, groups, historyName)
     end)
 end
 
+-- Until Lightroom has given IDs, it only repeats what was sent.
+local function identified(groups)
+    for _, group in ipairs(groups) do
+        if not group.CorrectionID then return false end
+        for _, component in ipairs(group.CorrectionMasks or {}) do
+            if not component.MaskID then return false end
+        end
+    end
+    return true
+end
+
 local function kept(photo, groups)
+    waitFor(function() return identified((masksOf(photo))) end, READ_BACK_SECONDS)
     local problems
     waitFor(function()
         local now = masksOf(photo)

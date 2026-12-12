@@ -268,7 +268,9 @@ async def match_photos(
         )  # fmt: skip
         light = matching.Slider(float(settings.get("Exposure2012") or 0), 1.1, -5, 5, 2)
         warm = tint = None
-        if white_balance:
+        # A black and white picture has no color balance to measure.
+        balanced = white_balance and not settings.get("ConvertToGrayscale")
+        if balanced:
             balance = float(settings["Temperature"]) if kelvin else float(
                 settings.get("IncrementalTemperature") or 0
             )
@@ -282,9 +284,9 @@ async def match_photos(
         written: dict[str, Any] = {}
         for _ in range(passes):
             gaps = [abs(wanted.light - now.light)] if exposure else []
-            if white_balance:
+            if balanced:
                 gaps += [abs(wanted.warmth - now.warmth), abs(wanted.green - now.green)]
-            if max(gaps) < 0.04:
+            if max(gaps, default=0) < 0.04:
                 break
             written = {}
             if exposure:
