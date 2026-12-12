@@ -18,6 +18,8 @@ local FIRST_MAJOR = 15
 local LAST_TESTED_MAJOR = 16
 local TESTED_PROCESS = { ["15.4"] = true }
 local READ_BACK_SECONDS = 4
+-- Busy with other photos, Lightroom has taken twelve seconds to give a new mask its ID.
+local ID_SECONDS = 20
 local COMPUTE_SECONDS = 120
 local TOLERANCE = 0.0001
 
@@ -161,7 +163,7 @@ local function identified(groups)
 end
 
 local function kept(photo, groups)
-    waitFor(function() return identified((masksOf(photo))) end, READ_BACK_SECONDS)
+    waitFor(function() return identified((masksOf(photo))) end, ID_SECONDS)
     local problems
     waitFor(function()
         local now = masksOf(photo)

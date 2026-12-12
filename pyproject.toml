@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "lightroom-classic-mcp"
-version = "0.7.0"
+version = "0.8.0"
 description = "MCP bridge for Adobe Lightroom Classic on macOS"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -60,5 +60,5 @@ pythonpath = ["src", "tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 markers = [
-  "integration: requires a live Lightroom Classic bridge",
+  "live: runs in Lightroom Classic, on a throwaway catalog",
 ]
