@@ -67,6 +67,8 @@ extension for Claude Desktop. What is left:
 
 - [ ] Tethered shooting checked with a camera
 - [ ] The whole server checked with Lightroom for Windows
+- [ ] Plugins for Claude Code and Codex, installed from this repository, then offered to their directories
+- [ ] An entry in the MCP Registry, and settings to copy for Antigravity and OpenCode
 
 ## Out of reach of a plugin today
 
