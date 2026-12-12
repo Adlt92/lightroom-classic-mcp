@@ -16,7 +16,7 @@ from .validators import validate_local_ids
 LOG_LEVEL = os.getenv("LIGHTROOM_MCP_LOG_LEVEL", "INFO").upper()
 logging.basicConfig(level=getattr(logging, LOG_LEVEL, logging.INFO))
 
-TOOLSETS = ("core", "develop", "metadata", "organize", "masks", "ai", "output")
+TOOLSETS = ("core", "develop", "metadata", "organize", "masks", "ai", "output", "capture")
 
 # The plugin gives itself 240 s for work that opens photos one by one, and the
 # last photo may run over.
@@ -66,6 +66,8 @@ to the keys of its process version. Use list_develop_groups for names and ranges
 - Before a large change, create_snapshot gives the user a way back.
 - Asked what to change, use review_photos: it shows the photo, measures it and lists
   starting points. Judge with the image, propose, and write once the user agrees.
+- For work in several steps, start_edit_session keeps the photo as it is, show_edit_session
+  puts before and now side by side, and end_edit_session keeps the result or goes back.
 - compare_edits shows several edits or presets of a photo side by side and changes nothing:
   use it to let the user choose.
 - analyze_editing_style gives the user's usual values. Propose edits close to them.
@@ -83,6 +85,10 @@ Books, contact sheets and slideshows are files made by this server. In Lightroom
 Book, Print and Slideshow modules, open_lightroom_module prepares the photos and the
 user does the rest.
 
+## Long work
+start_job runs an export, AI work or a book in the background, for many photos. get_job tells
+how far it is, and cancel_job stops it. Tell the user, and do something else meanwhile.
+
 ## Care
 - Ask the user before any call that needs confirm=true, and before remove_distracting_people
   with apply=true: it can use their Adobe generative credits.
@@ -93,6 +99,8 @@ user does the rest.
 
 mcp = Server(name="lightroom-classic-mcp", instructions=INSTRUCTIONS)
 bridge = AsyncLightroomBridge(BridgeConfig(read_only=READ_ONLY))
+# Every tool by name, for jobs.
+FUNCTIONS: dict[str, Callable[..., Any]] = {}
 
 
 def _refuse_unknown_arguments(name: str) -> None:
@@ -131,6 +139,7 @@ def tool(
         raise ValueError(f"unknown toolset: {toolset}")
 
     def decorate(function: Callable[..., Any]) -> Callable[..., Any]:
+        FUNCTIONS[function.__name__] = function
         if toolset in ENABLED_TOOLSETS and not (write and READ_ONLY):
             annotations = ToolAnnotations(
                 readOnlyHint=not write, destructiveHint=destructive, openWorldHint=False
@@ -140,6 +149,12 @@ def tool(
         return function
 
     return decorate
+
+
+async def open_catalog() -> str:
+    """Return the catalog that the IDs in use come from, for work that goes on later."""
+    found = await call("catalog.info")
+    return str(bridge.catalog or found["catalog"])
 
 
 async def call(

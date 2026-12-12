@@ -41,7 +41,7 @@ async def test_tools_only_use_commands_the_plugin_has(lr: LuaPlugin) -> None:
     known = set(lr.call("system.list_commands")["commands"])
     used = set()
     for path in (SOURCES / "tools").glob("*.py"):
-        prefixes = r"system|catalog|develop|metadata|masks|ai|view|publish"
+        prefixes = r"system|catalog|develop|metadata|masks|ai|view|publish|tether"
         used |= set(re.findall(rf'"((?:{prefixes})\.[a-z_]+)"', path.read_text()))
     assert used <= known
     # Kept for raw use: the tools do the same work another way.

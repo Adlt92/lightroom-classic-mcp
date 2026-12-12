@@ -7,11 +7,11 @@ import re
 from typing import Any
 
 import pytest
-from lua_plugin import LuaPlugin
+from lua_plugin import CATALOG, LuaPlugin
 from PIL import Image
 
 from lightroom_mcp_custom import runtime
-from lightroom_mcp_custom.bridge import BridgeCommandError
+from lightroom_mcp_custom.bridge import PINNED_CATALOG, BridgeCommandError
 from lightroom_mcp_custom.server import mcp
 
 
@@ -20,9 +20,11 @@ class LuaBridge:
 
     def __init__(self, plugin: LuaPlugin) -> None:
         self.plugin = plugin
+        self.catalog = CATALOG
 
     async def send_command(self, command: str, params: Any = None, timeout_s: Any = None) -> Any:
-        reply = self.plugin.raw(command, params)
+        expected = PINNED_CATALOG.get() or self.catalog
+        reply = self.plugin.raw(command, params, expected_catalog=expected)
         if not reply["success"]:
             raise BridgeCommandError(reply["error"]["message"])
         return reply["result"]

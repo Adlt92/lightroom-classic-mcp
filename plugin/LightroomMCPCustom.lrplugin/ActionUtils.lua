@@ -1,9 +1,11 @@
 local LrApplication = import "LrApplication"
+local LrFileUtils = import "LrFileUtils"
 local LrTasks = import "LrTasks"
 
 local ActionUtils = {}
 
 local WRITE_TIMEOUT_SECONDS = 20
+local LOCK_TIMEOUT_SECONDS = 20
 
 local RAW_SUMMARY_KEYS = {
     "path", "uuid", "rating", "colorNameForLabel", "pickStatus", "fileFormat", "isVirtualCopy",
@@ -170,6 +172,37 @@ function ActionUtils.resolveOne(params)
         fail("No photo is selected in Lightroom. Select one, or pass a photo ID.")
     end
     return photo
+end
+
+-- A photo whose file is away can look locked for another reason, and is left to the caller.
+local function isLocked(photo)
+    if type(photo.isAvailableForEditing) ~= "function" then
+        return false
+    end
+    local ok, locked = LrTasks.pcall(function()
+        return photo:isAvailableForEditing() == false
+            and LrFileUtils.exists(photo:getRawMetadata("path")) ~= false
+    end)
+    return ok and locked
+end
+
+-- Lightroom locks a photo while it computes AI work for it in the background. What is
+-- written meanwhile can be lost, so wait for the end (Lightroom 15.3 and later).
+function ActionUtils.waitUntilFree(photos)
+    local waited = 0
+    while true do
+        local locked = {}
+        for _, photo in ipairs(photos) do
+            if isLocked(photo) then locked[#locked + 1] = photo.localIdentifier end
+        end
+        if #locked == 0 then return end
+        if waited >= LOCK_TIMEOUT_SECONDS then
+            fail("Lightroom is still computing AI edits in the background for photo "
+                .. table.concat(locked, ", ") .. ". Nothing was changed. Try again in a moment.")
+        end
+        LrTasks.sleep(0.5)
+        waited = waited + 0.5
+    end
 end
 
 -- Runs fn on each photo inside the open write gate, one failure at a time.

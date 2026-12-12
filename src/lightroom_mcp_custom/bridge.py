@@ -8,6 +8,7 @@ import os
 import sys
 import time
 import uuid
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -55,6 +56,7 @@ READ_COMMANDS = frozenset(
         "metadata.get_keyword",
         "metadata.get_notes",
         "publish.list",
+        "tether.status",
         "ai.list_spots",
     }
 )
@@ -75,6 +77,10 @@ ID_SOURCES = frozenset(
         "publish.list",
     }
 )
+
+# The catalog that work started earlier belongs to. Without it, reading photos of another
+# catalog in the meantime would make the IDs of that work look valid there.
+PINNED_CATALOG: ContextVar[str | None] = ContextVar("pinned_catalog", default=None)
 
 PORT_FILE_NAME = "lightroom_mcp_custom_ports.json"
 # Where plugin 0.4.0 wrote its ports.
@@ -174,6 +180,11 @@ class AsyncLightroomBridge:
     def is_connected(self) -> bool:
         return self._conn is not None and not self._conn.closed
 
+    @property
+    def catalog(self) -> str | None:
+        """The catalog that the IDs given to the caller come from."""
+        return self._catalog
+
     async def connect(self) -> None:
         await self._ensure_connection()
 
@@ -239,8 +250,8 @@ class AsyncLightroomBridge:
         payload: dict[str, Any] = {"id": request_id, "command": command, "params": params or {}}
         if conn.token is not None:
             payload["token"] = conn.token
-        if self._catalog is not None:
-            payload["expected_catalog"] = self._catalog
+        if expected := PINNED_CATALOG.get() or self._catalog:
+            payload["expected_catalog"] = expected
         message = json.dumps(payload, separators=(",", ":"), ensure_ascii=False) + "\n"
         timeout = timeout_s if timeout_s is not None else self.config.command_timeout_s
 

@@ -18,6 +18,7 @@ local ViewActions = require "ViewActions"
 local CatalogManage = require "CatalogManage"
 local MaskWrite = require "MaskWrite"
 local PublishActions = require "PublishActions"
+local TetherActions = require "TetherActions"
 
 local CommandRouter = {
     handlers = {},
@@ -190,9 +191,27 @@ write("publish.create_collection", PublishActions.createCollection)
 write("publish.add_photos", PublishActions.addPhotos)
 write("publish.publish_now", PublishActions.publishNow)
 
+read("tether.status", TetherActions.status)
+write("tether.start", TetherActions.start)
+write("tether.capture", TetherActions.capture)
+write("tether.stop", TetherActions.stop)
+
 read("system.can_undo", DevelopActions.canUndo)
 write("system.undo", DevelopActions.undo)
 write("system.redo", DevelopActions.redo)
+
+-- Writes to the edits of photos, which Lightroom locks while it computes AI work.
+local function waitForPhotos(command, params)
+    if not CommandRouter.writes[command] or not (command:match("^develop%.") or command:match("^masks%.")
+        or command:match("^ai%.")) then
+        return
+    end
+    -- The command itself explains what is wrong with its photos.
+    local ok, photos = LrTasks.pcall(function()
+        return params.local_id ~= nil and { ActionUtils.resolveOne(params) } or (ActionUtils.resolveTargets(params))
+    end)
+    if ok then ActionUtils.waitUntilFree(photos) end
+end
 
 local function failure(requestId, code, message)
     return {
@@ -248,6 +267,7 @@ function CommandRouter.dispatch(request)
 
     Logger.debug("Dispatching command: " .. command)
     local ok, result = LrTasks.pcall(function()
+        waitForPhotos(command, params)
         return handler(params)
     end)
 

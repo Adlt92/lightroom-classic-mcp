@@ -30,6 +30,7 @@ function Photo:setRawMetadata(key, value)
     self.raw[key] = value
     self.formatted[key] = value
 end
+function Photo:isAvailableForEditing() return not (world.lockedFor and world.lockedFor > 0) end
 function Photo:getDevelopSettings() return copy(self.settings) end
 function Photo:applyDevelopSettings(settings, history)
     self:requireGate()
@@ -430,6 +431,14 @@ local function join(a, b) return a:gsub("/$", "") .. "/" .. b end
 local function tick(seconds)
     world.clock = world.clock + (seconds or 0)
     settleMasks()
+    if world.arriving then
+        world.arriving = world.arriving - 1
+        if world.arriving == 0 then
+            world.arriving = nil
+            world.addPhoto(#world.photos + 1)
+        end
+    end
+    if world.lockedFor then world.lockedFor = world.lockedFor - (seconds or 0) end
 end
 
 world.sdk = {
@@ -467,6 +476,12 @@ world.sdk = {
     LrSlideshow = {
         startSlideshow = function() world.playing = true end,
         stopSlideshow = function() world.playing = false end,
+    },
+    LrTether = {
+        isTetherActive = function() return world.tethered == true end,
+        startTether = function() world.tethered = true end,
+        stopTether = function() world.tethered = false end,
+        triggerCapture = function() world.arriving = 3 end,
     },
     LrSelection = { removeFromCatalog = function()
         for _, gone in ipairs(world.selection) do
