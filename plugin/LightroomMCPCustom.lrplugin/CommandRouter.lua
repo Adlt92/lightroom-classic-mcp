@@ -15,6 +15,9 @@ local LibraryActions = require "LibraryActions"
 local PreviewActions = require "PreviewActions"
 local PresetActions = require "PresetActions"
 local ViewActions = require "ViewActions"
+local CatalogManage = require "CatalogManage"
+local MaskWrite = require "MaskWrite"
+local PublishActions = require "PublishActions"
 
 local CommandRouter = {
     handlers = {},
@@ -23,7 +26,7 @@ local CommandRouter = {
 }
 
 -- Parameters holding an ID that only means something in one catalog.
-local CATALOG_IDS = { "local_ids", "local_id", "source_id", "collection_id", "parent_id", "snapshot_id" }
+local CATALOG_IDS = { "local_ids", "local_id", "source_id", "collection_id", "parent_id", "snapshot_id", "stack_with" }
 
 local function read(name, handler)
     CommandRouter.handlers[name] = handler
@@ -101,16 +104,24 @@ write("catalog.create_collection", CollectionActions.createCollection)
 write("catalog.add_to_collection", CollectionActions.addToCollection)
 write("catalog.remove_from_collection", CollectionActions.removeFromCollection)
 write("catalog.delete_collection", CollectionActions.deleteCollection)
+write("catalog.update_collection", CollectionActions.update)
+read("catalog.photo_rows", CatalogManage.photoRows)
+read("catalog.list_metadata_presets", LibraryActions.listMetadataPresets)
+write("catalog.remove_photos", CatalogManage.removePhotos)
+write("catalog.smart_previews", CatalogManage.smartPreviews)
+write("catalog.import_with_last_settings", CatalogManage.importWithLastSettings)
 write("catalog.create_virtual_copy", CatalogActions.createVirtualCopy)
 write("catalog.export_photos", ExportActions.exportPhotos)
 
 read("develop.get_settings", DevelopActions.getSettings)
+read("develop.get_many", DevelopActions.getMany)
 read("develop.get_param_range", DevelopActions.getParamRange)
 read("develop.list_params", DevelopActions.listParams)
 read("develop.list_param_ranges", DevelopActions.listParamRanges)
 read("develop.list_snapshots", DevelopActions.listSnapshots)
 read("develop.list_lr_presets", PresetActions.list)
 read("develop.get_lr_preset", PresetActions.get)
+read("develop.read_look", PresetActions.readLook)
 write("develop.apply_settings", DevelopActions.applySettings)
 write("develop.set_param", DevelopActions.setParam)
 write("develop.auto_white_balance", DevelopActions.autoWhiteBalance)
@@ -125,6 +136,10 @@ write("develop.copy_settings", DevelopActions.copySettings)
 
 read("metadata.get_fields", MetadataActions.getFields)
 read("metadata.list_keywords", MetadataActions.listKeywords)
+read("metadata.get_keyword", CatalogManage.getKeyword)
+read("metadata.get_notes", CatalogManage.getNotes)
+write("metadata.update_keyword", CatalogManage.updateKeyword)
+write("metadata.set_notes", CatalogManage.setNotes)
 write("metadata.set_fields", MetadataActions.setFields)
 write("metadata.set_gps", MetadataActions.setGps)
 write("metadata.set_rating", MetadataActions.setRating)
@@ -138,6 +153,8 @@ write("metadata.rotate_left", MetadataActions.rotateLeft)
 write("metadata.rotate_right", MetadataActions.rotateRight)
 
 read("ai.list_spots", EnhanceActions.listSpots)
+write("ai.update_spot", EnhanceActions.updateSpot)
+write("ai.delete_spot", EnhanceActions.deleteSpot)
 write("ai.set_enhance", EnhanceActions.setEnhance)
 write("ai.set_reflection_removal", EnhanceActions.setReflectionRemoval)
 write("ai.remove_people", EnhanceActions.removePeople)
@@ -150,6 +167,10 @@ write("ai.add_point_color", EnhanceActions.addPointColor)
 read("masks.list", MaskActions.listMasks)
 read("masks.get_local_settings", MaskActions.getLocalSettings)
 read("masks.list_local_params", MaskActions.listLocalParams)
+write("masks.write", MaskWrite.write)
+write("masks.delete_empty", MaskWrite.deleteEmpty)
+write("masks.add_point_color", MaskActions.addPointColor)
+write("masks.clear_point_colors", MaskActions.clearPointColors)
 write("masks.select_tool", MaskActions.selectTool)
 write("masks.create_ai_mask", MaskActions.createAIMask)
 write("masks.select_mask", MaskActions.selectMask)
@@ -160,6 +181,14 @@ write("masks.set_local_settings", MaskActions.setLocalSettings)
 
 write("view.open_module", ViewActions.openModule)
 write("view.slideshow", ViewActions.slideshow)
+write("view.show_in_library", ViewActions.showInLibrary)
+write("view.edit_in_photoshop", ViewActions.editInPhotoshop)
+write("view.open_files", ViewActions.openFiles)
+
+read("publish.list", PublishActions.list)
+write("publish.create_collection", PublishActions.createCollection)
+write("publish.add_photos", PublishActions.addPhotos)
+write("publish.publish_now", PublishActions.publishNow)
 
 read("system.can_undo", DevelopActions.canUndo)
 write("system.undo", DevelopActions.undo)

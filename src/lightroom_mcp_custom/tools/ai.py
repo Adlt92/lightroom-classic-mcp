@@ -141,3 +141,22 @@ async def add_point_color(
 async def list_retouch_spots(local_ids: list[int] | None = None) -> dict[str, Any]:
     """List the retouching spots of one photo."""
     return await _call("ai.list_spots", local_ids)
+
+
+@tool("ai", write=True)
+async def set_retouch_spot_opacity(
+    index: int, opacity: float, local_ids: list[int] | None = None
+) -> dict[str, Any]:
+    """Change the opacity, 0 to 100, of one spot from list_retouch_spots."""
+    return await _call("ai.update_spot", local_ids, {"index": index, "opacity": opacity})
+
+
+@tool("ai", write=True, destructive=True)
+async def delete_retouch_spot(
+    index: int, local_ids: list[int] | None = None, confirm: bool = False
+) -> dict[str, Any]:
+    """Delete one spot from list_retouch_spots. Needs confirm=true, after asking the user.
+
+    The others get new indexes: list them again before the next one.
+    """
+    return await _call("ai.delete_spot", local_ids, {"index": index, "confirm": confirm})

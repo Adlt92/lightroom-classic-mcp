@@ -99,6 +99,23 @@ function LibraryActions.selectPhotos(params)
     return { selected = selected, requested = #photos + #missing, missing_ids = missing }
 end
 
+local function metadataPreset(name)
+    if name == nil then return nil end
+    for preset, uuid in pairs(LrApplication.metadataPresets() or {}) do
+        if preset:lower() == tostring(name):lower() then return uuid end
+    end
+    fail("No metadata preset is called " .. tostring(name) .. ". Use list_metadata_presets.")
+end
+
+function LibraryActions.listMetadataPresets(_)
+    local out = {}
+    for name, uuid in pairs(LrApplication.metadataPresets() or {}) do
+        out[#out + 1] = { name = name, uuid = uuid }
+    end
+    table.sort(out, function(a, b) return a.name < b.name end)
+    return { count = #out, presets = out }
+end
+
 -- Adds files to the catalog where they are. Nothing is copied or moved.
 function LibraryActions.importPhotos(params)
     local paths = params.paths
@@ -106,6 +123,15 @@ function LibraryActions.importPhotos(params)
         fail("paths must hold 1 to " .. MAX_IMPORT .. " files")
     end
     local catalog = ActionUtils.getCatalog()
+    local metadata = metadataPreset(params.metadata_preset)
+    local develop = params.develop_preset_uuid
+    if develop ~= nil and not LrApplication.developPresetByUuid(tostring(develop)) then
+        fail("No Lightroom preset has the UUID " .. tostring(develop) .. ". Nothing was imported.")
+    end
+    local below
+    if params.stack_with ~= nil then
+        below = ActionUtils.resolveOne({ local_id = params.stack_with })
+    end
     local collection
     if params.collection_id ~= nil then
         collection = catalog:getCollectionByLocalIdentifier(tonumber(params.collection_id) or 0)
@@ -125,7 +151,11 @@ function LibraryActions.importPhotos(params)
         else
             local photo
             local ok, problem = LrTasks.pcall(ActionUtils.write, "MCP Import Photo", function()
-                photo = catalog:addPhoto(path)
+                if below or metadata or develop then
+                    photo = catalog:addPhoto(path, below, below and "above" or nil, metadata, develop)
+                else
+                    photo = catalog:addPhoto(path)
+                end
             end)
             if ok and photo then
                 imported[#imported + 1] = { path = path, local_id = photo.localIdentifier }

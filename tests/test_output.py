@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import io
+import sys
 from pathlib import Path
 from typing import Any
 
 import pytest
-from PIL import Image
+from PIL import Image, ImageCms
 from PIL.PdfParser import PdfParser
 
 from lightroom_mcp_custom import export_presets, images, layouts, runtime
@@ -48,8 +49,8 @@ def lr(monkeypatch: pytest.MonkeyPatch) -> ExportingBridge:
     return bridge
 
 
-async def use(name: str, **arguments: Any) -> Any:
-    return (await mcp.call_tool(name, arguments))[1]
+async def use(tool: str, /, **arguments: Any) -> Any:
+    return (await mcp.call_tool(tool, arguments))[1]
 
 
 def pdf_pages(path: str) -> int:
@@ -107,6 +108,137 @@ async def test_slideshow_is_one_safe_file(lr: ExportingBridge, tmp_path: Path) -
     assert "A &amp; B" in page and "&lt;b&gt;Été 2" in page and "<b>Été" not in page
     assert page.index("Été 2") < page.index("Été 1")
     assert "http" not in page
+
+
+async def test_book_for_a_printer(lr: ExportingBridge, tmp_path: Path) -> None:
+    pages = [
+        {"text": "Yeu\n\nÉté 2025"}, {"photos": [1], "layout": "spread"}, {},
+        {"photos": [2, 3], "text": "Deux amis"}, {"photos": [2], "layout": "full", "focus": [0, 0]},
+    ]  # fmt: skip
+    asked = {"destination": str(tmp_path / "b.pdf"), "paper": "A5", "dpi": 72}
+    made = await use("create_photo_book", pages=pages, bleed_mm=3, crop_marks=True, **asked)
+    assert made["pages"] == 6
+    exported = next(params for name, params in lr.sent if name == "catalog.export_photos")
+    assert exported["long_edge"] == 2 * round(216 * 72 / 25.4)
+    with pytest.raises(Exception, match="on the right"):
+        await use("create_photo_book", pages=[{"photos": [1], "layout": "spread"}], **asked)
+    for wrong in ({"photos": [1], "typo": 1}, {"photos": [1, 2], "layout": "full"}, [1] * 7, "x"):
+        with pytest.raises(Exception, match="page 1"):
+            await use("create_photo_book", pages=[wrong], **asked)
+
+
+def test_a_spread_meets_at_the_fold(tmp_path: Path) -> None:
+    path = tmp_path / "ramp.png"
+    Image.linear_gradient("L").rotate(90).resize((800, 200)).convert("RGB").save(path)
+    page = layouts.Page(100, 50, dpi=72, bleed=5)
+    left, right = layouts.book([layouts.Photo(path)], page, [layouts.Leaf((0,), "spread")])
+    bleed = page.px(5)
+    assert left.size == right.size == page.blank().size
+    a = left.getpixel((left.width - bleed, 50))[0]
+    assert a == pytest.approx(right.getpixel((bleed, 50))[0], abs=2)
+
+
+async def test_print_package(lr: ExportingBridge, tmp_path: Path) -> None:
+    made = await use(
+        "create_print_package", destination=str(tmp_path / "id.jpg"), local_ids=[1],
+        sizes=["10x15", *["3.5x4.5"] * 4], dpi=100,
+    )  # fmt: skip
+    assert (made["pages"], made["prints"]) == (1, 5)
+    with pytest.raises(Exception, match="larger than the paper"):
+        await use(
+            "create_print_package", destination=str(tmp_path / "x.pdf"), local_ids=[1], sizes=["40x50"]
+        )
+
+
+def test_packed_prints_stay_apart() -> None:
+    sizes = [(150, 100), (90, 130), (45, 35), (45, 35), (200, 180), (60, 60)] * 3
+    pages = layouts.pack(sizes, 210, 297, 3)
+    assert sorted(item[0] for page in pages for item in page) == list(range(len(sizes)))
+    for page in pages:
+        for i, (index, left, top, width, height) in enumerate(page):
+            assert {width, height} == set(sizes[index])
+            assert left + width <= 210 and top + height <= 297
+            for _, left2, top2, width2, height2 in page[i + 1 :]:
+                apart = left + width <= left2 or left2 + width2 <= left
+                assert apart or top + height <= top2 or top2 + height2 <= top
+
+
+async def test_printer_colors(lr: ExportingBridge, tmp_path: Path) -> None:
+    profile = tmp_path / "Paper.icc"
+    profile.write_bytes(ImageCms.ImageCmsProfile(ImageCms.createProfile("sRGB")).tobytes())
+    made = await use(
+        "create_contact_sheet", destination=str(tmp_path / "s.jpg"), local_ids=[1, 2], dpi=72,
+        icc_profile=str(profile),
+    )  # fmt: skip
+    with Image.open(made["files"][0]) as page:
+        assert page.info["icc_profile"] == profile.read_bytes()
+    sent = len(lr.sent)
+    with pytest.raises(Exception, match="no color profile"):
+        await use("create_contact_sheet", destination=str(tmp_path / "t.jpg"), icc_profile="Nope 42")
+    assert len(lr.sent) == sent
+
+
+async def test_web_gallery(lr: ExportingBridge, tmp_path: Path) -> None:
+    taken = tmp_path / "site"
+    taken.mkdir()
+    (taken / "mine.txt").touch()
+    made = await use(
+        "create_web_gallery", destination=str(taken), local_ids=[2, 1], title="A & B", captions="title"
+    )
+    folder = Path(made["file"]).parent
+    assert folder == tmp_path / "site 2" and list(taken.iterdir()) == [taken / "mine.txt"]
+    page = (folder / "index.html").read_text()
+    assert "A &amp; B" in page and "&lt;b&gt;Été 2" in page and "<b>Été" not in page
+    assert sorted(path.name for path in (folder / "photos").iterdir()) == ["001.jpg", "002.jpg"]
+
+
+async def test_video(lr: ExportingBridge, tmp_path: Path) -> None:
+    pytest.importorskip("imageio_ffmpeg")
+    made = await use(
+        "create_video_slideshow", destination=str(tmp_path / "v.mp4"), local_ids=[1, 2],
+        seconds_per_photo=1, fade_seconds=0.3, captions="title",
+    )  # fmt: skip
+    assert made["duration_s"] == 2.3
+    assert Path(made["file"]).read_bytes()[4:8] == b"ftyp"
+
+
+async def test_video_without_ffmpeg(
+    lr: ExportingBridge, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("LIGHTROOM_FFMPEG", "/no/ffmpeg")
+    monkeypatch.setitem(sys.modules, "imageio_ffmpeg", None)
+    with pytest.raises(Exception, match="brew install ffmpeg"):
+        await use("create_video_slideshow", destination=str(tmp_path / "v.mp4"), local_ids=[1])
+    assert not lr.sent
+
+
+async def test_several_exports(
+    lr: ExportingBridge, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("LIGHTROOM_EXPORT_PRESETS", str(tmp_path / "Export Presets"))
+    for name in ("Web", "Print"):
+        (tmp_path / name).mkdir()
+    made = await use(
+        "export_versions", destination=str(tmp_path), local_ids=[1, 2],
+        versions=[{"name": "Web", "long_edge": 800, "watermark": "copyright"}, {"name": "Print"}],
+    )  # fmt: skip
+    assert [version["exported"] for version in made["versions"]] == [2, 2]
+    first = next(params for name, params in lr.sent if name == "catalog.export_photos")
+    assert first["preset_settings"]["LR_useWatermark"] is True
+    for wrong in ([{"name": "../x"}], [{"name": "a"}, {"name": "A"}], [{"name": "a", "size": 1}], []):
+        with pytest.raises(Exception, match="version|option"):
+            await use("export_versions", destination=str(tmp_path), local_ids=[1], versions=wrong)
+
+
+async def test_saving_an_export_preset(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("LIGHTROOM_EXPORT_PRESETS", str(tmp_path))
+    name = 'Été "web" \\ 1/2'
+    await use("create_export_preset", name=name, long_edge=2048, folder="/Volumes/SSD/é")
+    found = export_presets.find(name)
+    assert found["settings"]["LR_size_maxWidth"] == 2048
+    assert found["destination"] == "/Volumes/SSD/é"
+    with pytest.raises(Exception, match="already called"):
+        await use("create_export_preset", name=name)
 
 
 def test_arranged_photos_stay_whole_and_apart() -> None:

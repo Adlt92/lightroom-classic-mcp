@@ -155,6 +155,10 @@ local function tolerance(key)
 end
 
 function DevelopKeys.same(key, wanted, actual)
+    -- Lightroom removes a setting that was emptied, such as the profile of a JPEG.
+    if type(wanted) == "table" and next(wanted) == nil then
+        return actual == nil or (type(actual) == "table" and next(actual) == nil)
+    end
     if type(wanted) == "table" and type(actual) == "table" then
         for name, value in pairs(wanted) do
             if not DevelopKeys.same(name, value, actual[name]) then

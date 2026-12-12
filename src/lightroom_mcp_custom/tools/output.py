@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
+import re
 import tempfile
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Literal
 
 from anyio import to_thread
 
 from .. import layouts
-from ..layouts import Page, Photo
-from ..runtime import call, call_on, text, tool
+from ..layouts import Leaf, Page, Photo
+from ..runtime import LONG_TIMEOUT_S, call, call_on, text, tool
 from .organize import EXPORT_TIMEOUT_S
 
 Paper = Literal["A3", "A4", "A5", "letter", "10x15", "13x18", "20x30", "square"]
@@ -85,21 +87,26 @@ async def create_contact_sheet(
     gap_mm: float = 4,
     dpi: int = 300,
     dark: bool = False,
+    icc_profile: str | None = None,
 ) -> dict[str, Any]:
     """Make pages with photos in a grid, ready to print: a .pdf, or .jpg pages.
 
     Photos keep their edits and are never cropped. columns=1 and rows=1 make one print
     per page; margin_mm=0 removes the border. Lightroom is not asked to print: the
-    user prints the file.
+    user prints the file. icc_profile, a name or a path, converts the colors for a
+    printer and paper: the user then prints without color management.
     """
     if not (1 <= columns <= 12 and 1 <= rows <= 12):
         raise ValueError("columns and rows go from 1 to 12")
     page = _page(paper, landscape, margin_mm, gap_mm, dpi, dark)
     target = _target(destination, (".pdf", ".jpg", ".jpeg"))
     edge = round(page.long_edge / min(columns, rows))
+    _check_profile(icc_profile)
     with tempfile.TemporaryDirectory(prefix="lightroom-mcp-") as folder:
         ids, photos, rest = await _render(folder, local_ids, max(edge, 64), captions)
-        sheets = layouts.contact_sheets(photos, page, columns, rows, title)
+        sheets = _colors(
+            layouts.contact_sheets(photos, page, columns, rows, title), icc_profile
+        )
         if target.suffix.lower() == ".pdf":
             count = await to_thread.run_sync(layouts.save_pdf, sheets, target, dpi)
             files = [target]
@@ -107,6 +114,16 @@ async def create_contact_sheet(
             files = await to_thread.run_sync(layouts.save_jpegs, sheets, target, dpi)
             count = len(files)
     return {"files": [str(path) for path in files], "pages": count, "photos": len(ids), **rest}
+
+
+def _check_profile(name: str | None) -> None:
+    """Refuse an unknown profile before the photos are exported."""
+    if name:
+        layouts.find_profile(name)
+
+
+def _colors(pages: Any, profile: str | None) -> Any:
+    return layouts.to_profile(pages, layouts.find_profile(profile)) if profile else pages
 
 
 def _page(
@@ -119,21 +136,67 @@ def _page(
     return Page.of(paper, landscape, margin=margin_mm, gap=gap_mm, dpi=dpi, dark=dark)
 
 
-def _pages(pages: list[list[int]] | None, ids: list[int], per_page: int) -> list[list[int]]:
-    """Return the pages as positions in ids."""
-    if pages is None:
-        return layouts.paginate(len(ids), per_page)
+_LAYOUTS = {"arrange", "full", "spread"}
+
+
+def _leaf(item: Any, number: int) -> Leaf:
+    """Read one page as the caller wrote it: IDs, or an object. Its photos stay IDs."""
+    wanted = {"photos": item} if isinstance(item, list) else item
+    if not isinstance(wanted, dict) or set(wanted) - {"photos", "layout", "text", "focus"}:
+        raise ValueError(f"page {number} must be a list of IDs, or hold photos, layout, text, focus")
+    photos = wanted.get("photos") or []
+    layout = wanted.get("layout", "arrange")
+    if not isinstance(photos, list) or not all(type(i) is int for i in photos):
+        raise ValueError(f"page {number}: photos must be a list of IDs")
+    if layout not in _LAYOUTS:
+        raise ValueError(f"page {number}: layout must be one of {', '.join(sorted(_LAYOUTS))}")
+    if layout != "arrange" and (len(photos) != 1 or wanted.get("text")):
+        raise ValueError(f"page {number}: {layout} takes one photo and no text")
+    if len(photos) > layouts.MAX_PER_PAGE or (isinstance(item, list) and not photos):
+        raise ValueError(f"page {number} holds 1 to {layouts.MAX_PER_PAGE} photos")
+    focus = wanted.get("focus", [0.5, 0.5])
+    if len(focus) != 2 or not all(0 <= value <= 1 for value in focus):
+        raise ValueError(f"page {number}: focus must be [x, y], from 0 to 1")
+    return Leaf(tuple(photos), layout, str(wanted.get("text") or ""), (focus[0], focus[1]))
+
+
+def _check_spreads(pages: list[Leaf]) -> None:
+    """A spread starts on a left page. Page 1 of a book is on the right."""
+    number = 1
+    for position, leaf in enumerate(pages, start=1):
+        if leaf.layout == "spread":
+            if number % 2:
+                raise ValueError(
+                    f"the spread at position {position} would start on page {number}, on the right."
+                    " Put one page more, or one less, before it"
+                )
+            number += 1
+        number += 1
+
+
+def _placed(pages: list[Leaf], ids: list[int]) -> list[Leaf]:
+    """Turn IDs into positions in ids. A photo that was not exported leaves its page."""
     where = {local_id: index for index, local_id in enumerate(ids)}
-    # A photo that could not be exported is in the result, not on a page.
-    found = [[where[i] for i in group if i in where] for group in pages]
-    return [group for group in found if group]
+    out = []
+    for leaf in pages:
+        found = tuple(where[i] for i in leaf.photos if i in where)
+        # A page that loses all its photos goes, unless facing pages would then shift.
+        if leaf.photos and not found:
+            blanks = 2 if leaf.layout == "spread" else 1
+            if any(other.layout == "spread" for other in pages):
+                out += [Leaf()] * blanks
+            elif leaf.text:
+                out.append(replace(leaf, photos=()))
+            continue
+        out.append(replace(leaf, photos=found))
+    return out
 
 
 @tool("output", write=True)
 async def create_photo_book(
     destination: str,
     local_ids: list[int] | None = None,
-    pages: list[list[int]] | None = None,
+    pages: list[Any] | None = None,
     title: str = "",
     subtitle: str = "",
     cover_id: int | None = None,
@@ -145,32 +208,53 @@ async def create_photo_book(
     gap_mm: float = 4,
     dpi: int = 300,
     dark: bool = False,
+    bleed_mm: float = 0,
+    crop_marks: bool = False,
+    icc_profile: str | None = None,
 ) -> dict[str, Any]:
     """Make a photo book as a .pdf, with a cover when there is a title.
 
-    For a good book, look at the photos first and pass pages: one list of local_ids
-    per page, 1 to 6 photos each, such as [[12], [15, 16], [20, 21, 22]]. Without it,
-    photos follow each other in order. Every photo is shown whole and each page is
-    arranged to fill the space. This is a file of this server, not a book of
-    Lightroom's Book module, which plugins cannot fill.
+    For a good book, look at the photos first and pass pages. A page is a list of 1 to 6
+    local_ids, shown whole and arranged to fill the space, or an object:
+    {"photos": [12], "layout": "full"} fills the page to its edges, {"photos": [12],
+    "layout": "spread"} fills two facing pages, and both crop around "focus": [x, y];
+    {"text": "..."} is a page of text; {"photos": [3, 4], "text": "..."} has both; {} is
+    blank. Page 1 is on the right. Without pages, photos follow each other in order.
+
+    For a printing company, use its bleed, often 3 mm, with crop_marks and icc_profile if it
+    asks for them. This is a file of this server, not a book of Lightroom's Book module,
+    which plugins cannot fill.
     """
     if not 1 <= photos_per_page <= layouts.MAX_PER_PAGE:
         raise ValueError(f"photos_per_page goes from 1 to {layouts.MAX_PER_PAGE}")
+    if not 0 <= bleed_mm <= 20:
+        raise ValueError("bleed_mm goes from 0 to 20")
+    leaves = None
     if pages is not None:
         if local_ids is not None:
             raise ValueError("pass pages or local_ids, not both")
-        if not pages or any(not 1 <= len(group) <= layouts.MAX_PER_PAGE for group in pages):
-            raise ValueError(f"each page holds 1 to {layouts.MAX_PER_PAGE} photos")
-        local_ids = list(dict.fromkeys(i for group in pages for i in group))
+        leaves = [_leaf(item, number) for number, item in enumerate(pages, start=1)]
+        _check_spreads(leaves)
+        local_ids = list(dict.fromkeys(i for leaf in leaves for i in leaf.photos))
+        if not local_ids:
+            raise ValueError("the book holds no photo")
     if cover_id is not None and not title:
         raise ValueError("cover_id needs a title: there is no cover without one")
-    page = _page(paper, landscape, margin_mm, gap_mm, dpi, dark)
+    _check_profile(icc_profile)
+    page = replace(
+        _page(paper, landscape, margin_mm, gap_mm, dpi, dark), bleed=bleed_mm, marks=crop_marks
+    )
     target = _target(destination, (".pdf",))
     wanted = local_ids
     if cover_id is not None and local_ids is not None and cover_id not in local_ids:
         wanted = [*local_ids, cover_id]
+    edge = page.long_edge
+    if leaves and any(leaf.layout == "spread" for leaf in leaves):
+        edge *= 2
     with tempfile.TemporaryDirectory(prefix="lightroom-mcp-") as folder:
-        ids, photos, rest = await _render(folder, wanted, page.long_edge, captions)
+        ids, photos, rest = await _render(folder, wanted, edge, captions)
+        if not photos:
+            raise RuntimeError(f"no photo could be exported: {rest['failed_files'][:3]}")
         if cover_id is not None and cover_id not in ids:
             raise ValueError("cover_id is not one of the photos of the book")
         cover = photos[ids.index(cover_id)] if cover_id is not None else photos[0]
@@ -178,13 +262,68 @@ async def create_photo_book(
         made = layouts.book(
             photos,
             page,
-            _pages(pages, inside, photos_per_page),
+            layouts.paginate(len(inside), photos_per_page)
+            if leaves is None
+            else _placed(leaves, ids),
             title=title,
             subtitle=subtitle,
             cover=cover,
         )
-        count = await to_thread.run_sync(layouts.save_pdf, made, target, dpi)
+        count = await to_thread.run_sync(layouts.save_pdf, _colors(made, icc_profile), target, dpi)
     return {"file": str(target), "pages": count, "photos": len(inside), **rest}
+
+
+def _size(value: str) -> tuple[float, float]:
+    """Read a print size in centimetres, such as 10x15, as millimetres."""
+    match = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*x\s*(\d+(?:\.\d+)?)\s*", value)
+    if not match or not (1 <= float(match[1]) <= 100 and 1 <= float(match[2]) <= 100):
+        raise ValueError(f"{value} is not a size in centimetres, such as 10x15 or 3.5x4.5")
+    return float(match[1]) * 10, float(match[2]) * 10
+
+
+@tool("output", write=True)
+async def create_print_package(
+    destination: str,
+    sizes: list[str],
+    local_ids: list[int] | None = None,
+    paper: Paper = "A4",
+    margin_mm: float = 8,
+    gap_mm: float = 3,
+    cut_marks: bool = True,
+    dpi: int = 300,
+    icc_profile: str | None = None,
+) -> dict[str, Any]:
+    """Lay out each photo at exact sizes to cut out, on as few pages as it can.
+
+    sizes are in centimetres and repeat for copies: ["10x15", "5x7.5", "5x7.5"], or eight
+    times "3.5x4.5" for identity photos. Photos are cropped around their middle to fill
+    each size: crop them in Lightroom first when the framing matters. Writes a .pdf or .jpg
+    pages. The user prints at 100 %, without fitting to the page.
+    """
+    if not 1 <= len(sizes) <= 100:
+        raise ValueError("give 1 to 100 sizes")
+    wanted = [_size(value) for value in sizes]
+    page = _page(paper, False, margin_mm, gap_mm, dpi, False)
+    _check_profile(icc_profile)
+    target = _target(destination, (".pdf", ".jpg", ".jpeg"))
+    # Twice the long side, so that a crop to another shape stays sharp.
+    edge = min(page.px(max(max(size) for size in wanted)) * 2, 20000)
+    with tempfile.TemporaryDirectory(prefix="lightroom-mcp-") as folder:
+        ids, photos, rest = await _render(folder, local_ids, edge, "none")
+        prints = [(photo, *size) for photo in photos for size in wanted]
+        made = _colors(layouts.print_package(prints, page, cut_marks), icc_profile)
+        if target.suffix.lower() == ".pdf":
+            count, files = await to_thread.run_sync(layouts.save_pdf, made, target, dpi), [target]
+        else:
+            files = await to_thread.run_sync(layouts.save_jpegs, made, target, dpi)
+            count = len(files)
+    return {
+        "files": [str(path) for path in files],
+        "pages": count,
+        "photos": len(ids),
+        "prints": len(prints),
+        **rest,
+    }
 
 
 @tool("output", write=True)
@@ -231,14 +370,14 @@ async def open_lightroom_module(
     module: Literal["library", "develop", "map", "book", "slideshow", "print", "web"],
     local_ids: list[int] | None = None,
 ) -> dict[str, Any]:
-    """Show a Lightroom module, with local_ids selected first when given.
+    """Show a Lightroom module, with only local_ids in it when given.
 
-    Use it to prepare a print, book, slideshow or web gallery that the user finishes by
-    hand: plugins cannot change the layout there, print or order.
+    The photos go in a collection called MCP Output, emptied each time, because these
+    modules show the current collection. Use it to prepare a print, book, slideshow or web
+    gallery that the user finishes by hand: plugins cannot change the layout there, print
+    or order.
     """
-    if local_ids is not None:
-        await call_on("catalog.select_photos", local_ids, {"show_all_photos": False})
-    return await call("view.open_module", {"module": module})
+    return await call_on("view.open_module", local_ids, {"module": module}, LONG_TIMEOUT_S)
 
 
 @tool("output", write=True)

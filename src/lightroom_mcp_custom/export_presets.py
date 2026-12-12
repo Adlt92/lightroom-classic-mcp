@@ -8,9 +8,11 @@ from __future__ import annotations
 
 import os
 import re
+import uuid
 from pathlib import Path
 from typing import Any
 
+_SIMPLE_WATERMARK = "<simpleCopyrightWatermark>"
 _HARD_DRIVE = "com.adobe.ag.export.file"
 _TOKEN = re.compile(
     r"""\s*(?:--[^\n]*\n\s*)*(?:
@@ -169,3 +171,58 @@ def find(name: str) -> dict[str, Any]:
     if not found[0]["usable"]:
         raise ValueError(f"{name} sends photos to another service, not to a folder")
     return found[0]
+
+
+def watermark(name: str) -> str:
+    """Return the ID of a watermark saved in Lightroom."""
+    if name.strip().lower() == "copyright":
+        return _SIMPLE_WATERMARK
+    known = {}
+    for path in sorted((folder().parent / "Watermarks").rglob("*.lrtemplate")):
+        try:
+            table = parse(path.read_text(encoding="utf-8"))
+        except (ValueError, OSError):
+            continue
+        if table.get("id"):
+            known[str(table.get("title") or path.stem)] = str(table["id"])
+    for title, identity in known.items():
+        if title.lower() == name.strip().lower():
+            return identity
+    raise ValueError(
+        f"no watermark is called {name}. Saved in Lightroom: copyright"
+        + "".join(f", {title}" for title in known)
+    )
+
+
+def _lua(value: Any, depth: int = 1) -> str:
+    if isinstance(value, dict):
+        inside = "".join(
+            f"{chr(9) * (depth + 1)}{key} = {_lua(item, depth + 1)},\n" for key, item in value.items()
+        )
+        return "{\n" + inside + chr(9) * depth + "}"
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (int, float)):
+        return repr(value)
+    plain = str(value).replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
+    return f'"{plain}"'
+
+
+def save(name: str, settings: dict[str, Any]) -> Path:
+    """Write an export preset that Lightroom shows after a restart."""
+    if any(preset["name"].lower() == name.lower() for preset in load()[0]):
+        raise ValueError(f"an export preset is already called {name}")
+    identity = str(uuid.uuid4()).upper()
+    value = {"exportServiceProvider": _HARD_DRIVE, **settings}
+    source = (
+        f"s = {{\n\tid = {_lua(identity)},\n\tinternalName = {_lua(name)},\n\ttitle = {_lua(name)},\n"
+        f'\ttype = "Export",\n\tvalue = {_lua(value)},\n\tversion = 0,\n}}\n'
+    )
+    where = folder() / "User Presets"
+    where.mkdir(parents=True, exist_ok=True)
+    stem = re.sub(r"[^\w .-]+", "_", name).strip(" .") or "Preset"
+    path = where / f"{stem}.lrtemplate"
+    if path.exists():
+        path = path.with_name(f"{path.stem} {identity[:8]}.lrtemplate")
+    path.write_text(source, encoding="utf-8")
+    return path

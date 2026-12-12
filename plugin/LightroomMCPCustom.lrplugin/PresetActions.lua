@@ -95,6 +95,15 @@ function PresetActions.apply(params)
     }
 end
 
+-- The settings a preset made from this photo would hold.
+function PresetActions.readLook(params)
+    local photo = ActionUtils.resolveOne(params)
+    return {
+        local_id = photo.localIdentifier,
+        settings = DevelopActions.lookOf(photo, params.parameters, params.include_white_balance == true),
+    }
+end
+
 function PresetActions.create(params)
     local name = ActionUtils.requireString(params, "name")
     for _, preset in ipairs(LrApplication.getDevelopPresetsForPlugin(_PLUGIN) or {}) do

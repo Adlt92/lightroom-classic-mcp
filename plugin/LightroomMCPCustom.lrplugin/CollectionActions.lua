@@ -195,4 +195,70 @@ function CollectionActions.deleteCollection(params)
     return { deleted = true, collection_id = tonumber(params.collection_id), name = name }
 end
 
+-- Renames or moves a collection or a set, or gives a smart collection new rules.
+function CollectionActions.update(params)
+    local target = find(params.collection_id)
+    local isSet = target:type() == "LrCollectionSet"
+    local name = params.name ~= nil and ActionUtils.requireString(params, "name") or nil
+    local rules
+    if params.filters ~= nil then
+        if isSet or not target:isSmartCollection() then
+            fail("Only a smart collection has rules.")
+        end
+        rules = SearchQuery.build(params.filters)
+        if #rules == 0 then
+            fail("A smart collection needs at least one filter.")
+        end
+    end
+    local parent = parentOf(params)
+    local moves = parent ~= nil or params.to_top == true
+    if not name and not rules and not moves then
+        fail("Give a new name, a parent, or filters.")
+    end
+    local above = parent
+    while above do
+        if above.localIdentifier == target.localIdentifier then
+            fail("A set cannot go inside itself.")
+        end
+        above = above:getParent()
+    end
+    ActionUtils.write("MCP Update Collection", function()
+        if name then target:setName(name) end
+        if moves then target:setParent(parent) end
+        if rules then target:setSearchDescription(rules) end
+    end)
+    local current = target:getParent()
+    if name and target:getName() ~= name then
+        fail("Lightroom did not keep the name. Another collection may already have it there.")
+    end
+    if moves and (current and current.localIdentifier) ~= (parent and parent.localIdentifier) then
+        fail("Lightroom did not move it.")
+    end
+    return {
+        updated = true,
+        parent_id = current and current.localIdentifier or nil,
+        collection = isSet and { local_id = target.localIdentifier, name = target:getName() } or describe(target),
+    }
+end
+
+-- A regular collection with exactly these photos, made at the top when it is missing.
+-- Modules such as Print only show photos of the current source.
+function CollectionActions.showTogether(name, photos)
+    local catalog = ActionUtils.getCatalog()
+    local collection = create("MCP Create Collection", function()
+        return catalog:createCollection(name, nil, true)
+    end)
+    if collection:isSmartCollection() then
+        fail("\"" .. name .. "\" is a smart collection of yours. Rename it, then try again.")
+    end
+    ActionUtils.write("MCP Fill Collection", function()
+        collection:removeAllPhotos()
+        collection:addPhotos(photos)
+    end)
+    catalog:setActiveSources({ collection })
+    return collection
+end
+
+CollectionActions.find = find
+
 return CollectionActions

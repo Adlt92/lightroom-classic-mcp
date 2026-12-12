@@ -3,6 +3,7 @@ local LrTasks = import "LrTasks"
 
 local ActionUtils = require "ActionUtils"
 local DevelopSession = require "DevelopSession"
+local EnhanceActions = require "EnhanceActions"
 
 local MaskActions = {}
 
@@ -389,6 +390,39 @@ function MaskActions.setLocalSettings(params)
         fail("Lightroom kept none of these local settings on mask " .. tostring(id) .. ".")
     end
     return { local_id = photo.localIdentifier, mask_id = id, applied = applied, not_applied = notApplied }
+end
+
+-- Lightroom only takes the precise colors of a mask through its own panel: writing them in
+-- the stored mask is refused.
+function MaskActions.addPointColor(params)
+    DevelopSession.requireFunctions({ "addPointColorSwatch" }, "13.2")
+    local swatch = EnhanceActions.swatchFrom(params)
+    local photo = openPhoto(params)
+    local id = useMask(photo, params)
+    local function count()
+        for _, mask in ipairs((photo:getDevelopSettings() or {}).MaskGroupBasedCorrections or {}) do
+            if mask.CorrectionID == id then
+                return #(type(mask.LocalPointColors) == "table" and mask.LocalPointColors or {})
+            end
+        end
+        return 0
+    end
+    local before = count()
+    LrDevelopController.addPointColorSwatch(swatch, true)
+    DevelopSession.flush()
+    if not waitFor(function() return count() > before end, MASK_READ_SECONDS) then
+        fail("Lightroom did not save the color in mask " .. tostring(id) .. ".")
+    end
+    return { status = "applied", local_id = photo.localIdentifier, mask_id = id, point_colors = count() }
+end
+
+function MaskActions.clearPointColors(params)
+    DevelopSession.requireFunctions({ "deletePointColorSwatch" }, "13.2")
+    local photo = openPhoto(params)
+    local id = useMask(photo, params)
+    LrDevelopController.deletePointColorSwatch(true, nil, true)
+    DevelopSession.flush()
+    return { status = "applied", local_id = photo.localIdentifier, mask_id = id }
 end
 
 function MaskActions.listLocalParams(_)

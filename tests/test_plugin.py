@@ -110,6 +110,12 @@ def test_ignored_setting_is_reported(lr: LuaPlugin) -> None:
     assert "Lightroom kept none" in lr.error("develop.apply_settings", {"settings": {"Nonsense": 5}})
 
 
+def test_an_emptied_setting_is_gone(lr: LuaPlugin) -> None:
+    lr.run("world.photos[1].applyDevelopSettings = function(self) self.settings.Look = nil end")
+    done = lr.call("develop.apply_settings", {"local_ids": [1], "settings": {"Look": []}})
+    assert done["not_applied"] == []
+
+
 def test_temperature_switches_the_balance_to_custom(lr: LuaPlugin) -> None:
     lr.select(1)
     lr.call("develop.apply_settings", {"settings": {"Temperature": 6000}})
@@ -452,7 +458,7 @@ def test_point_color_converts_degrees(lr: LuaPlugin) -> None:
 
 def test_spots_and_ai_update(lr: LuaPlugin) -> None:
     lr.select(1)
-    assert lr.call("ai.list_spots")["spots"][1]["details"] == {"kind": "clone"}
+    assert lr.call("ai.list_spots")["spots"][1]["details"]["SpotType"] == "clone"
     assert lr.call("ai.update_settings")["updated_ids"] == [1]
     assert lr.call("ai.toggle_depth_view")["toggled"]
     assert lr.call("masks.toggle_overlay")["toggled"]

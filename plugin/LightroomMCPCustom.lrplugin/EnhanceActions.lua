@@ -328,8 +328,7 @@ end
 
 -- ── Point Color ───────────────────────────────────────────────────
 
-function EnhanceActions.addPointColor(params)
-    DevelopSession.requireFunctions({ "addPointColorSwatch" }, "13.2")
+function EnhanceActions.swatchFrom(params)
     local function ratio(name, low, high, required)
         local value = params[name]
         if value == nil and not required then
@@ -341,7 +340,7 @@ function EnhanceActions.addPointColor(params)
         return value
     end
     -- Callers give hue in degrees; Lightroom counts six sectors.
-    local swatch = {
+    return {
         SrcHue = ratio("hue", 0, 360, true) / 60,
         SrcSat = ratio("saturation", 0, 1, true),
         SrcLum = ratio("luminance", 0, 1, true),
@@ -350,6 +349,11 @@ function EnhanceActions.addPointColor(params)
         LumScale = ratio("luminance_shift", -1, 1) or 0,
         RangeAmount = ratio("range", 0, 1) or 0.5,
     }
+end
+
+function EnhanceActions.addPointColor(params)
+    DevelopSession.requireFunctions({ "addPointColorSwatch" }, "13.2")
+    local swatch = EnhanceActions.swatchFrom(params)
     local photo = ActionUtils.resolveOne(params)
     local function count()
         local colors = settingsOf(photo).PointColors
@@ -381,6 +385,71 @@ function EnhanceActions.listSpots(params)
         end
     end)
     return { local_id = photo.localIdentifier, count = #spots, spots = spots }
+end
+
+-- Runs body(index, count) with one spot of the Remove panel selected, then closes the panel.
+-- The steps follow Automaat/lightroom-mcp (MIT, see THIRD_PARTY_NOTICES.md).
+local function withSpot(toolName, params, body)
+    DevelopSession.requireFunctions({ "getAllSpots", "goToRemove", "setSelectedSpotIndex",
+        "getSelectedSpotIndex", "getSelectedSpotParams", "setSelectedSpotParams", "deleteSelectedSpot" }, "14.1")
+    local index = tonumber(params.index)
+    local photo = ActionUtils.resolveOne(params)
+    local result = DevelopSession.forEach(toolName, { photo }, BUDGET_SECONDS, function()
+        local before = LrDevelopController.getSelectedTool()
+        LrDevelopController.goToRemove()
+        waitFor(function() return LrDevelopController.getSelectedTool() == "dust" end, PANEL_SECONDS)
+        local ok, outcome = LrTasks.pcall(function()
+            local count = #(LrDevelopController.getAllSpots() or {})
+            if not index or index % 1 ~= 0 or index < 1 or index > count then
+                fail("This photo has " .. count .. " spots. Use list_retouch_spots for their index.")
+            end
+            LrDevelopController.setSelectedSpotIndex(index)
+            if not waitFor(function() return LrDevelopController.getSelectedSpotIndex() == index end, PANEL_SECONDS) then
+                fail("Lightroom did not select spot " .. index .. ". Nothing was changed.")
+            end
+            return body(index, count)
+        end)
+        LrTasks.pcall(LrDevelopController.selectTool, before or "loupe")
+        if not ok then error(outcome, 0) end
+        return outcome
+    end)
+    if result.failed > 0 then
+        fail(result.results[1].reason)
+    end
+    return result.results[1]
+end
+
+function EnhanceActions.updateSpot(params)
+    local opacity = tonumber(params.opacity)
+    if not opacity or opacity < 0 or opacity > 100 then
+        fail("opacity must be between 0 and 100")
+    end
+    return withSpot("update_spot", params, function()
+        local spot = simple(LrDevelopController.getSelectedSpotParams())
+        if type(spot) ~= "table" or type(spot.Opacity) ~= "number" then
+            fail("Lightroom gives no opacity for this spot. Nothing was changed.")
+        end
+        spot.Opacity = opacity / 100
+        LrDevelopController.setSelectedSpotParams(spot)
+        local kept = waitFor(function()
+            local now = LrDevelopController.getSelectedSpotParams()
+            return type(now) == "table" and math.abs((now.Opacity or -1) - opacity / 100) < 0.01
+        end, SAVE_SECONDS)
+        if not kept then fail("Lightroom did not keep the opacity.") end
+        return { status = "applied", opacity = opacity }
+    end)
+end
+
+function EnhanceActions.deleteSpot(params)
+    ActionUtils.requireConfirm(params, "Deleting a retouching spot")
+    return withSpot("delete_spot", params, function(_, count)
+        LrDevelopController.deleteSelectedSpot()
+        local gone = waitFor(function()
+            return #(LrDevelopController.getAllSpots() or {}) == count - 1
+        end, SAVE_SECONDS)
+        if not gone then fail("Lightroom did not delete the spot. List the spots before trying again.") end
+        return { status = "deleted", spots_left = count - 1 }
+    end)
 end
 
 return EnhanceActions

@@ -37,8 +37,25 @@ function Photo:applyDevelopSettings(settings, history)
     self.history = history
     for key, value in pairs(settings) do
         -- Lightroom keeps what it knows and drops the rest without an error.
-        if self.settings[key] ~= nil then self.settings[key] = copy(value) end
+        if key == "MaskGroupBasedCorrections" then
+            self.settings[key] = world.storeMasks(value)
+        elseif self.settings[key] ~= nil then self.settings[key] = copy(value) end
     end
+end
+-- Lightroom gives IDs, rewrites the color samples, and drops a mask it dislikes.
+function world.storeMasks(groups)
+    local kept = {}
+    for _, group in ipairs(copy(groups)) do
+        assert(#(group.CorrectionMasks or {}) > 0, "Lightroom crashes on a mask without parts")
+        world.ids = (world.ids or 0) + 1
+        group.CorrectionID = group.CorrectionID or ("C" .. world.ids)
+        for _, part in ipairs(group.CorrectionMasks) do
+            world.ids = world.ids + 1
+            part.MaskID = part.MaskID or ("P" .. world.ids)
+        end
+        if not world.maskRefused then table.insert(kept, group) end
+    end
+    return kept
 end
 function Photo:addKeyword(k) self:requireGate(); table.insert(self.raw.keywords, k) end
 function Photo:removeKeyword(k)
@@ -82,13 +99,15 @@ function world.addPhoto(id, options)
         localIdentifier = id,
         raw = { path = options.path or ("/photos/" .. id .. ".dng"), uuid = "U" .. id, fileFormat = options.format or "DNG",
             keywords = {}, pickStatus = 0 },
-        formatted = { fileName = id .. ".dng" },
+        formatted = { fileName = id .. ".dng", dimensions = "6000 x 4000", cameraModel = options.camera },
         snapshots = {},
         settings = {
             ProcessVersion = options.process or "15.4", WhiteBalance = "As Shot", Temperature = 5200, Tint = 18,
             Exposure = 0, Exposure2012 = 0, Contrast = 25, Contrast2012 = 0, Highlights2012 = 0,
             Shadows = 5, Shadows2012 = 0, Whites2012 = 0, Blacks2012 = 0, Vibrance = 0, Saturation = 0,
-            LensProfileEnable = 0, AutoLateralCA = 0, CropLeft = 0, Glow = 0, ReshapeAmount = 0,
+            LensProfileEnable = 0, AutoLateralCA = 0,
+            CropLeft = 0, CropTop = 0, CropRight = 1, CropBottom = 1, CropAngle = 0, orientation = "AB",
+            PerspectiveUpright = 0, CropConstrainToWarp = 0, PointColors = {}, MaskGroupBasedCorrections = {}, Glow = 0, ReshapeAmount = 0,
             ToneCurvePV2012 = { 0, 0, 255, 255 }, SplitToningShadowHue = 0,
         },
     }, Photo)
@@ -116,6 +135,17 @@ Keyword.__index = Keyword
 function Keyword:getName() return self.name end
 function Keyword:getParent() return self.parent end
 function Keyword:getChildren() return self.children end
+function Keyword:getSynonyms() return self.synonyms or {} end
+function Keyword:getPhotos() return {} end
+function Keyword:getAttributes() return { keywordName = self.name, includeOnExport = self.includeOnExport ~= false } end
+function Keyword:setAttributes(values)
+    assert(world.gate, "write access required")
+    -- Lightroom ignores a change of letter case alone.
+    if values.keywordName and values.keywordName:lower() ~= self.name:lower() then self.name = values.keywordName end
+    if values.synonyms then self.synonyms = values.synonyms end
+    if values.includeOnExport ~= nil then self.includeOnExport = values.includeOnExport end
+    return true
+end
 world.keywords = {}
 
 -- Collections
@@ -134,6 +164,13 @@ function Collection:removePhotos(photos)
     end
 end
 function Collection:delete() self.deleted = true end
+function Collection:getParent() return self.parent end
+function Collection:setName(name) assert(world.gate, "write access required"); self.name = name end
+function Collection:setParent(parent) assert(world.gate, "write access required"); self.parent = parent end
+function Collection:setSearchDescription(query) assert(world.gate, "write access required"); self.query = query end
+function Collection:removeAllPhotos() assert(world.gate, "write access required"); self.photos = {} end
+function Collection:getPublishedPhotos() return self.publishedPhotos or {} end
+function Collection:publishNow(done) world.published = self.name; done() end
 world.collections = {}
 function world.addCollection(id, name, options)
     local c = setmetatable({ localIdentifier = id, name = name, photos = {} }, Collection)
@@ -142,7 +179,8 @@ function world.addCollection(id, name, options)
     return c
 end
 
-local catalog = { kAllPhotos = "ALL", path = "/catalogs/2026.lrcat", sources = { "folder" } }
+local catalog = { kAllPhotos = "ALL", kPreviousImport = "PREVIOUS", kTargetCollection = "TARGET",
+    kQuickCollectionIdentifier = "QUICK", path = "/catalogs/2026.lrcat", sources = { "folder" } }
 world.catalog = catalog
 function catalog:getPath() return self.path end
 function catalog:getTargetPhoto() return world.active end
@@ -201,7 +239,8 @@ function catalog:createKeyword(name, _, _, parent, returnExisting)
     assert(world.gate, "write access required")
     local siblings = parent and parent.children or world.keywords
     for _, k in ipairs(siblings) do if k.name == name then return returnExisting and k or false end end
-    local k = setmetatable({ name = name, parent = parent, children = {} }, Keyword)
+    world.ids = (world.ids or 0) + 1
+    local k = setmetatable({ localIdentifier = world.ids, name = name, parent = parent, children = {} }, Keyword)
     table.insert(siblings, k)
     return k
 end
@@ -217,6 +256,32 @@ function catalog:getChildCollections()
     return out
 end
 function catalog:getChildCollectionSets() return {} end
+function catalog:setViewFilter(query) world.filter = query end
+function catalog:deleteAllEmptyMasks(photos)
+    assert(world.gate, "write access required")
+    for _, photo in ipairs(photos) do
+        local left = {}
+        for _, group in ipairs(photo.settings.MaskGroupBasedCorrections) do
+            if not group.empty then table.insert(left, group) end
+        end
+        photo.settings.MaskGroupBasedCorrections = left
+    end
+end
+function catalog:buildSmartPreviews(photos) return { created = photos, existed = {}, failed = {} } end
+function catalog:triggerImportFromPathWithPreviousSettings(path) world.imported = path end
+function catalog:getPublishServices() return { world.service } end
+function catalog:getPublishedCollectionByLocalIdentifier(id)
+    for _, c in ipairs(world.service and world.service.children or {}) do if c.localIdentifier == id then return c end end
+end
+world.service = { localIdentifier = 60, children = {}, getName = function() return "Flickr" end,
+    getPluginId = function() return "com.flickr" end, getChildCollectionSets = function() return {} end }
+function world.service:getChildCollections() return self.children end
+function world.service:createPublishedCollection(name)
+    local c = world.addCollection(61 + #self.children, name)
+    world.collections[c.localIdentifier] = nil
+    table.insert(self.children, c)
+    return c
+end
 function catalog:createCollection(name) return world.addCollection(700, name) end
 function catalog:createCollectionSet(name) return world.addCollection(800, name, { isSet = true }) end
 function catalog:getKeywords() return world.keywords end
@@ -226,7 +291,10 @@ function catalog:findPhotos(args) world.lastQuery = args.searchDesc; return worl
 function catalog:findPhotoByPath(path)
     for _, p in ipairs(world.photos) do if p.raw.path == path then return p end end
 end
-function catalog:addPhoto(path) return world.addPhoto(500 + #world.photos, { path = path }) end
+function catalog:addPhoto(path, stackWith, position, metadata, develop)
+    world.importedWith = { stack = stackWith and stackWith.localIdentifier, position = position, metadata = metadata, develop = develop }
+    return world.addPhoto(500 + #world.photos, { path = path })
+end
 
 -- Develop controller: acts on the active photo only.
 local controller = {}
@@ -300,14 +368,51 @@ function controller.setLensBlurBokeh(name) world.bokeh = name end
 function controller.getSelectedLensBlurBokeh() return world.bokeh or "Circle" end
 function controller.toggleLensBlurDepthVisualization() world.depthView = not world.depthView end
 function controller.addPointColorSwatch(swatch) world.active.settings.PointColors = { swatch } end
+-- The panel of the mask being edited keeps its own colors.
+local globalSwatch = controller.addPointColorSwatch
+function controller.addPointColorSwatch(swatch, isLocal)
+    if not isLocal then return globalSwatch(swatch) end
+    for _, group in ipairs(world.active.settings.MaskGroupBasedCorrections) do
+        if group.CorrectionID == world.selectedMask then
+            group.LocalPointColors = group.LocalPointColors or {}
+            table.insert(group.LocalPointColors, swatch)
+        end
+    end
+end
+function controller.deletePointColorSwatch() 
+    for _, group in ipairs(world.active.settings.MaskGroupBasedCorrections) do
+        if group.CorrectionID == world.selectedMask then group.LocalPointColors = nil end
+    end
+end
+function controller.editInPhotoshop() inDevelop(); world.photoshop = world.active.localIdentifier end
+function controller.getSelectedTool() return world.tool end
+world.spots = { { SpotType = "heal", Opacity = 1 }, { SpotType = "clone", Opacity = 0.5 } }
+function controller.setSelectedSpotIndex(index) assert(world.tool == "dust", "Remove is not open"); world.spot = index end
+function controller.getSelectedSpotIndex() return world.spot end
+function controller.getSelectedSpotParams() return copy(world.spots[world.spot]) end
+function controller.setSelectedSpotParams(values) world.spots[world.spot] = copy(values) end
+function controller.deleteSelectedSpot() table.remove(world.spots, world.spot) end
 function controller.countAllSpots() return 2 end
-function controller.getAllSpots() return { { kind = "heal" }, { kind = "clone" } } end
+function controller.getAllSpots() return copy(world.spots) end
 function controller.toggleOverlay() world.overlay = not world.overlay end
 function Photo:applyDevelopPreset(preset, plugin, amount, updateAI)
     self:requireGate()
     self.preset = { name = preset:getName(), plugin = plugin, amount = amount, updateAI = updateAI }
 end
-function Photo:updateAISettings() self:requireGate(); self.aiUpdated = true end
+function Photo:updateAISettings()
+    self:requireGate()
+    self.aiUpdated = true
+    for _, group in ipairs(self.settings.MaskGroupBasedCorrections) do
+        for _, part in ipairs(group.CorrectionMasks) do
+            if part.What == "Mask/Image" and not part.MaskDigest then
+                if world.nothingFound then part.ErrorReason = 3 else part.MaskDigest = "D" end
+            end
+        end
+    end
+end
+function Photo:setPropertyForPlugin(_, key, value) self:requireGate(); self.notes = self.notes or {}; self.notes[key] = value end
+function Photo:getPropertyForPlugin(_, key) return self.notes and self.notes[key] end
+function Photo:deleteSmartPreview() self:requireGate(); self.smart = false end
 
 local function join(a, b) return a:gsub("/$", "") .. "/" .. b end
 local function tick(seconds) world.clock = world.clock + (seconds or 0) end
@@ -316,6 +421,7 @@ world.sdk = {
     LrApplication = {
         activeCatalog = function() return catalog end,
         versionTable = function() return { major = 16, minor = 0, revision = 1 } end,
+        metadataPresets = function() return { Studio = "META1" } end,
         developPresetByUuid = function(uuid)
             if uuid == "P1" then return { getName = function() return "Preset" end } end
         end,
@@ -340,12 +446,20 @@ world.sdk = {
     LrApplicationView = {
         getCurrentModuleName = function() return world.module end,
         switchToModule = function(name) world.module = name end,
+        gridView = function() end,
     },
+    LrShell = { openFilesInApp = function(paths, app) world.opened = { paths = paths, app = app } end },
     LrSlideshow = {
         startSlideshow = function() world.playing = true end,
         stopSlideshow = function() world.playing = false end,
     },
-    LrSelection = { selectNone = function() world.selection = {}; world.active = nil end },
+    LrSelection = { removeFromCatalog = function()
+        for _, gone in ipairs(world.selection) do
+            for i, p in ipairs(world.photos) do if p == gone then table.remove(world.photos, i) break end end
+            gone.raw = {}
+        end
+        world.selection, world.active = {}, nil
+    end, selectNone = function() world.selection = {}; world.active = nil end },
     LrPathUtils = {
         child = join,
         parent = function(path) return path:match("^(.*)/[^/]+$") end,

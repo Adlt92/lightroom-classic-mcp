@@ -13,42 +13,17 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from conftest import use
 from lua_plugin import LuaPlugin
 from PIL import Image, ImageDraw, ImageFilter
 
 from lightroom_mcp_custom import images, runtime
-from lightroom_mcp_custom.bridge import BridgeCommandError
 from lightroom_mcp_custom.develop_params import LOCAL_PARAMS
 from lightroom_mcp_custom.server import mcp
 from lightroom_mcp_custom.tools import core, develop
 from lightroom_mcp_custom.validators import validate_develop_settings, validate_tone_curve
 
 SOURCES = Path(runtime.__file__).parent
-
-
-class LuaBridge:
-    """Stands in for the sockets: hands each command to the Lua plugin."""
-
-    def __init__(self, plugin: LuaPlugin) -> None:
-        self.plugin = plugin
-
-    async def send_command(self, command: str, params: Any = None, timeout_s: Any = None) -> Any:
-        reply = self.plugin.raw(command, params)
-        if not reply["success"]:
-            raise BridgeCommandError(reply["error"]["message"])
-        return reply["result"]
-
-
-@pytest.fixture
-def lr(monkeypatch: pytest.MonkeyPatch) -> LuaPlugin:
-    plugin = LuaPlugin(photos=3)
-    monkeypatch.setattr(runtime, "bridge", LuaBridge(plugin))
-    return plugin
-
-
-async def use(name: str, **arguments: Any) -> Any:
-    content, structured = await mcp.call_tool(name, arguments)
-    return structured
 
 
 def picture(*, blur: float = 0, shift: int = 0, background: str = "gray") -> bytes:
@@ -66,11 +41,11 @@ async def test_tools_only_use_commands_the_plugin_has(lr: LuaPlugin) -> None:
     known = set(lr.call("system.list_commands")["commands"])
     used = set()
     for path in (SOURCES / "tools").glob("*.py"):
-        prefixes = r"system|catalog|develop|metadata|masks|ai|view"
+        prefixes = r"system|catalog|develop|metadata|masks|ai|view|publish"
         used |= set(re.findall(rf'"((?:{prefixes})\.[a-z_]+)"', path.read_text()))
     assert used <= known
     # Kept for raw use: the tools do the same work another way.
-    assert known - used == {"develop.set_param", "masks.list_local_params"}
+    assert known - used == {"develop.set_param", "masks.list", "masks.list_local_params"}
 
 
 async def test_every_tool_says_whether_it_writes(lr: LuaPlugin) -> None:

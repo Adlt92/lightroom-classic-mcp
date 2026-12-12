@@ -7,11 +7,12 @@ import html
 import itertools
 import json
 import mimetypes
+import os
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageFont, ImageOps
+from PIL import Image, ImageCms, ImageDraw, ImageFont, ImageOps
 
 # Width and height in millimetres, portrait.
 PAPERS = {
@@ -51,6 +52,9 @@ class Page:
     gap: float = 4
     dpi: int = 300
     dark: bool = False
+    # What the printer cuts off around the page, and marks that show where.
+    bleed: float = 0
+    marks: bool = False
 
     @classmethod
     def of(cls, paper: str, landscape: bool, **look: float | int | bool) -> Page:
@@ -65,7 +69,12 @@ class Page:
     @property
     def long_edge(self) -> int:
         """Pixels a photo needs to fill the page."""
-        return self.px(max(self.width, self.height))
+        return self.px(max(self.width, self.height) + 2 * self.bleed)
+
+    @property
+    def inset(self) -> int:
+        """Pixels between the edge of the canvas and what is inside the margins."""
+        return self.px(self.margin + self.bleed)
 
     @property
     def paper(self) -> str:
@@ -76,13 +85,15 @@ class Page:
         return "#e8e8e8" if self.dark else "#222222"
 
     def blank(self) -> Image.Image:
-        return Image.new("RGB", (self.px(self.width), self.px(self.height)), self.paper)
+        size = self.px(self.width + 2 * self.bleed), self.px(self.height + 2 * self.bleed)
+        return Image.new("RGB", size, self.paper)
 
 
 Box = tuple[float, float, float, float]  # left, top, width, height
 
 
 def _font(pixels: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
+    pixels = max(pixels, 8)  # FreeType fails on Helvetica below that
     for name in _FONTS:
         try:
             return ImageFont.truetype(name, pixels)
@@ -91,7 +102,7 @@ def _font(pixels: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
     return ImageFont.load_default(pixels)
 
 
-def _write(
+def write_line(
     canvas: Image.Image, text: str, box: Box, pixels: int, color: str, anchor: str = "ma"
 ) -> None:
     """Write one centred line, cut short when it is wider than the box."""
@@ -122,14 +133,14 @@ def _place(canvas: Image.Image, photo: Photo, box: Box, page: Page, text_height:
     canvas.paste(image, (x, y))
     if photo.caption and text_height:
         line = (left, y + image.height + text_height * 0.2, width, text_height)
-        _write(canvas, photo.caption, line, round(text_height * 0.6), page.ink)
+        write_line(canvas, photo.caption, line, round(text_height * 0.6), page.ink)
 
 
 def contact_sheets(
     photos: Sequence[Photo], page: Page, columns: int, rows: int, title: str = ""
 ) -> Iterator[Image.Image]:
     """Yield pages with the photos in a grid."""
-    margin, gap = page.px(page.margin), page.px(page.gap)
+    margin, gap = page.inset, page.px(page.gap)
     header = page.px(10) if title else 0
     text_height = page.px(4.5) if any(photo.caption for photo in photos) else 0
     per_page = columns * rows
@@ -139,7 +150,7 @@ def contact_sheets(
         inside = canvas.width - 2 * margin
         if title:
             suffix = f"  ({number + 1}/{total})" if total > 1 else ""
-            _write(canvas, title + suffix, (margin, margin, inside, header), page.px(5), page.ink)
+            write_line(canvas, title + suffix, (margin, margin, inside, header), page.px(5), page.ink)
         width = (inside - gap * (columns - 1)) / columns
         height = (canvas.height - 2 * margin - header - gap * (rows - 1)) / rows
         if width < 8 or height - text_height < 8:
@@ -225,52 +236,273 @@ def paginate(count: int, per_page: int) -> list[list[int]]:
     return pages
 
 
+@dataclass(frozen=True)
+class Leaf:
+    """What one page of a book holds. A spread is one photo over two facing pages."""
+
+    photos: tuple[int, ...] = ()
+    layout: str = "arrange"  # or full, or spread
+    text: str = ""
+    focus: tuple[float, float] = (0.5, 0.5)
+
+
+def _fill(photo: Photo, width: int, height: int, focus: tuple[float, float]) -> Image.Image:
+    """Return the photo cropped to this size, around its focus."""
+    return ImageOps.fit(_open(photo.path, (width, height)), (width, height), centering=focus)
+
+
+def wrap(canvas: Image.Image, text: str, width: float, pixels: int) -> list[str]:
+    """Cut a text into lines that fit. Line breaks in it are kept."""
+    draw, font = ImageDraw.Draw(canvas), _font(pixels)
+    lines = []
+    for paragraph in text.splitlines():
+        line = ""
+        for word in paragraph.split():
+            longer = f"{line} {word}".strip()
+            if line and draw.textlength(longer, font=font) > width:
+                lines.append(line)
+                line = word
+            else:
+                line = longer
+        lines.append(line)
+    return lines
+
+
+def _write_text(canvas: Image.Image, text: str, box: Box, page: Page) -> None:
+    """Write paragraphs in the middle of the box, smaller when they are long."""
+    left, top, width, height = box
+    pixels = page.px(5)
+    while True:
+        lines = wrap(canvas, text, width, pixels)
+        step = pixels * 1.5
+        if len(lines) * step <= height:
+            break
+        pixels = round(pixels * 0.9)
+        if pixels < page.px(2):
+            raise ValueError("a text is too long for its page")
+    start = top + (height - len(lines) * step) / 2
+    for number, line in enumerate(lines):
+        write_line(canvas, line, (left, start + number * step, width, step), pixels, page.ink)
+
+
+def finished(canvas: Image.Image, page: Page) -> Image.Image:
+    """Add crop marks around the page, outside of the bleed."""
+    if not page.marks:
+        return canvas
+    edge, bleed, length = page.px(9), page.px(page.bleed), page.px(5)
+    sheet = Image.new("RGB", (canvas.width + 2 * edge, canvas.height + 2 * edge), "white")
+    sheet.paste(canvas, (edge, edge))
+    draw, thin = ImageDraw.Draw(sheet), max(1, page.px(0.1))
+    for x in (edge + bleed, sheet.width - edge - bleed):
+        for y in (edge - page.px(2), sheet.height - edge + page.px(2)):
+            draw.line([(x, y), (x, y - length if y < edge else y + length)], "black", thin)
+    for y in (edge + bleed, sheet.height - edge - bleed):
+        for x in (edge - page.px(2), sheet.width - edge + page.px(2)):
+            draw.line([(x, y), (x - length if x < edge else x + length, y)], "black", thin)
+    return sheet
+
+
+def _cover(page: Page, title: str, subtitle: str, cover: Photo | None) -> Image.Image:
+    canvas = page.blank()
+    margin = page.inset
+    inside = canvas.width - 2 * margin
+    picture = canvas.height * 0.72 if cover else canvas.height * 0.4
+    if cover:
+        box = (margin, margin, inside, picture - margin)
+        _place(canvas, replace(cover, caption=""), box, page, 0)
+    size = min(page.px(12), round(canvas.width / 12))
+    top = picture + size * 0.7
+    write_line(canvas, title, (margin, top, inside, size), size, page.ink)
+    if subtitle:
+        under = (margin, top + size * 1.5, inside, size)
+        write_line(canvas, subtitle, under, round(size * 0.5), page.ink)
+    return canvas
+
+
+def _leaf(leaf: Leaf, photos: Sequence[Photo], page: Page) -> Image.Image:
+    """Draw a page with whole photos, a text, or both."""
+    canvas = page.blank()
+    margin = page.inset
+    width, height = canvas.width - 2 * margin, canvas.height - 2 * margin
+    if not leaf.photos:
+        if leaf.text:
+            _write_text(canvas, leaf.text, (margin + width * 0.1, margin, width * 0.8, height), page)
+        return canvas
+    group = [photos[index] for index in leaf.photos]
+    if leaf.text:
+        room = round(height * 0.2)
+        height -= room
+        _write_text(canvas, leaf.text, (margin, margin + height, width, room), page)
+    ratios = []
+    for photo in group:
+        with Image.open(photo.path) as image:
+            size = ImageOps.exif_transpose(image).size
+            ratios.append(size[0] / size[1])
+    line = page.px(6) if any(photo.caption for photo in group) else 0
+    boxes = arrange(ratios, width, height, page.px(page.gap), line)
+    for photo, (left, top, wide, high) in zip(group, boxes):
+        _place(canvas, photo, (margin + left, margin + top, wide, high), page, line)
+    return canvas
+
+
 def book(
     photos: Sequence[Photo],
     page: Page,
-    pages: Iterable[Sequence[int]],
+    pages: Iterable[Leaf | Sequence[int]],
     *,
     title: str = "",
     subtitle: str = "",
     cover: Photo | None = None,
     page_numbers: bool = True,
 ) -> Iterator[Image.Image]:
-    """Yield the cover, when there is a title, then one page per group of photos."""
+    """Yield the cover, when there is a title, then the pages."""
     if title:
+        yield finished(_cover(page, title, subtitle, cover), page)
+    number = 0
+    for item in pages:
+        leaf = item if isinstance(item, Leaf) else Leaf(tuple(item))
+        blank = page.blank()
+        if leaf.layout == "spread":
+            # Each half goes over the fold by the bleed, as printers ask.
+            bleed = page.px(page.bleed)
+            whole = _fill(
+                photos[leaf.photos[0]], 2 * (blank.width - bleed), blank.height, leaf.focus
+            )
+            half = blank.width - 2 * bleed
+            for left in (0, half):
+                number += 1
+                yield finished(whole.crop((left, 0, left + blank.width, blank.height)), page)
+            continue
+        number += 1
+        if leaf.layout == "full":
+            photo = photos[leaf.photos[0]]
+            yield finished(_fill(photo, blank.width, blank.height, leaf.focus), page)
+            continue
+        canvas = _leaf(leaf, photos, page)
+        if page_numbers and page.margin >= 8 and (leaf.photos or leaf.text):
+            margin, outside = page.inset, page.px(page.margin) * 0.62 + page.px(page.bleed)
+            line = (margin, canvas.height - outside, canvas.width - 2 * margin, margin)
+            write_line(canvas, str(number), line, page.px(2.8), page.ink)
+        yield finished(canvas, page)
+
+
+# ── Prints of exact sizes ────────────────────────────────────────
+
+
+def pack(
+    sizes: Sequence[tuple[int, int]], width: int, height: int, gap: int
+) -> list[list[tuple[int, int, int, int, int]]]:
+    """Share rectangles between pages, in rows. Returns (index, left, top, width, height).
+
+    Rectangles may be turned. The big ones go first.
+    """
+    pages: list[list[tuple[int, int, int, int, int]]] = []
+    rows: list[list[list[int]]] = []  # for each page: top, height, width used
+    for index in sorted(range(len(sizes)), key=lambda i: -max(sizes[i])):
+        wide, high = max(sizes[index]), min(sizes[index])
+        ways = [way for way in ((wide, high), (high, wide)) if way[0] <= width and way[1] <= height]
+        if not ways:
+            raise ValueError("one of the sizes is larger than the paper inside its margins")
+        spot = None
+        for number, shelves in enumerate(rows):
+            for w, h in ways:
+                for shelf in shelves:
+                    if h <= shelf[1] and shelf[2] + w <= width:
+                        spot = (number, shelf, w, h)
+                        break
+                if spot:
+                    break
+                below = shelves[-1][0] + shelves[-1][1] + gap
+                if below + h <= height:
+                    shelves.append([below, h, 0])
+                    spot = (number, shelves[-1], w, h)
+                    break
+            if spot:
+                break
+        if not spot:
+            w, h = ways[0]
+            pages.append([])
+            rows.append([[0, h, 0]])
+            spot = (len(rows) - 1, rows[-1][0], w, h)
+        number, shelf, w, h = spot
+        pages[number].append((index, shelf[2], shelf[0], w, h))
+        shelf[2] += w + gap
+    return pages
+
+
+def print_package(
+    prints: Sequence[tuple[Photo, float, float]], page: Page, cut_marks: bool = True
+) -> Iterator[Image.Image]:
+    """Yield pages with photos at exact sizes in millimetres, cropped to fill them."""
+    blank = page.blank()
+    margin = page.inset
+    sizes = [(page.px(width), page.px(height)) for _, width, height in prints]
+    room = blank.width - 2 * margin, blank.height - 2 * margin
+    for placed in pack(sizes, *room, page.px(page.gap)):
         canvas = page.blank()
-        margin = page.px(page.margin)
-        inside = canvas.width - 2 * margin
-        picture = canvas.height * 0.72 if cover else canvas.height * 0.4
-        if cover:
-            box = (margin, margin, inside, picture - margin)
-            _place(canvas, replace(cover, caption=""), box, page, 0)
-        size = min(page.px(12), round(canvas.width / 12))
-        top = picture + size * 0.7
-        _write(canvas, title, (margin, top, inside, size), size, page.ink)
-        if subtitle:
-            under = (margin, top + size * 1.5, inside, size)
-            _write(canvas, subtitle, under, round(size * 0.5), page.ink)
+        draw = ImageDraw.Draw(canvas)
+        for index, left, top, width, height in placed:
+            photo = prints[index][0]
+            with Image.open(photo.path) as image:
+                size = ImageOps.exif_transpose(image).size
+            turned = (size[0] > size[1]) != (width > height) and width != height
+            picture = _fill(photo, *((height, width) if turned else (width, height)), (0.5, 0.5))
+            if turned:
+                picture = picture.transpose(Image.Transpose.ROTATE_90)
+            canvas.paste(picture, (margin + left, margin + top))
+            if cut_marks:
+                box = (margin + left, margin + top, margin + left + width, margin + top + height)
+                draw.rectangle(box, outline="#bbbbbb", width=max(1, page.px(0.1)))
         yield canvas
 
-    for number, indexes in enumerate(pages, start=1):
-        canvas = page.blank()
-        group = [photos[index] for index in indexes]
-        ratios = []
-        for photo in group:
-            with Image.open(photo.path) as image:
-                width, height = ImageOps.exif_transpose(image).size
-                ratios.append(width / height)
-        margin = page.px(page.margin)
-        text = page.px(6) if any(photo.caption for photo in group) else 0
-        area = (canvas.width - 2 * margin, canvas.height - 2 * margin)
-        for photo, (left, top, width, height) in zip(
-            group, arrange(ratios, *area, page.px(page.gap), text)
-        ):
-            _place(canvas, photo, (margin + left, margin + top, width, height), page, text)
-        if page_numbers and page.margin >= 8:
-            line = (margin, canvas.height - margin * 0.62, area[0], margin)
-            _write(canvas, str(number), line, page.px(2.8), page.ink)
-        yield canvas
+
+# ── Color profiles ───────────────────────────────────────────────
+
+_PROFILE_FOLDERS = (
+    "~/Library/ColorSync/Profiles",
+    "/Library/ColorSync/Profiles",
+    "/System/Library/ColorSync/Profiles",
+    "/Library/Printers",
+    "/Library/Application Support/Adobe/Color/Profiles",
+    "C:/Windows/System32/spool/drivers/color",
+)
+
+
+def find_profile(name: str) -> Path:
+    """Return the file of a color profile, from its path or its name."""
+    path = Path(name).expanduser()
+    if path.is_absolute():
+        if not path.is_file():
+            raise ValueError(f"no such file: {name}")
+        return path
+    known = []
+    for folder in _PROFILE_FOLDERS:
+        for parent, _, files in os.walk(Path(folder).expanduser()):
+            for file in files:
+                if file.lower().endswith((".icc", ".icm")):
+                    if Path(file).stem.lower() == path.stem.lower() or file.lower() == name.lower():
+                        return Path(parent) / file
+                    known.append(Path(file).stem)
+    raise ValueError(f"no color profile is called {name}. Installed: {', '.join(sorted(set(known)))}")
+
+
+def to_profile(pages: Iterable[Image.Image], profile: Path) -> Iterator[Image.Image]:
+    """Convert sRGB pages to the colors of a printer and its paper."""
+    source = ImageCms.createProfile("sRGB")
+    try:
+        target = ImageCms.getOpenProfile(str(profile))
+        mode = {"RGB": "RGB", "CMYK": "CMYK", "GRAY": "L"}[target.profile.xcolor_space.strip()]
+        change = ImageCms.buildTransform(
+            source, target, "RGB", mode, ImageCms.Intent.RELATIVE_COLORIMETRIC,
+            ImageCms.Flags.BLACKPOINTCOMPENSATION,
+        )  # fmt: skip
+    except (ImageCms.PyCMSError, KeyError, OSError) as exc:
+        raise ValueError(f"{profile.name} cannot be used to print") from exc
+    for canvas in pages:
+        out = ImageCms.applyTransform(canvas, change)
+        assert out is not None
+        out.info["icc_profile"] = profile.read_bytes()
+        yield out
 
 
 def save_pdf(pages: Iterable[Image.Image], path: Path, dpi: int) -> int:
@@ -287,7 +519,8 @@ def save_jpegs(pages: Iterable[Image.Image], path: Path, dpi: int) -> list[Path]
     written = []
     for number, canvas in enumerate(pages, start=1):
         target = path if number == 1 else path.with_name(f"{path.stem}-{number}{path.suffix}")
-        canvas.save(target, "JPEG", quality=92, dpi=(dpi, dpi))
+        profile = canvas.info.get("icc_profile")
+        canvas.save(target, "JPEG", quality=92, dpi=(dpi, dpi), icc_profile=profile)
         written.append(target)
     return written
 

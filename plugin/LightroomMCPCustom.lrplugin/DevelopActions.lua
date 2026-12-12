@@ -9,6 +9,7 @@ end
 local ActionUtils = require "ActionUtils"
 local DevelopKeys = require "DevelopKeys"
 local DevelopSession = require "DevelopSession"
+local MaskWrite = require "MaskWrite"
 
 local DevelopActions = {}
 
@@ -52,6 +53,29 @@ function DevelopActions.getSettings(params)
         file_format = photo:getRawMetadata("fileFormat"),
         settings = settingsOf(photo),
     }
+end
+
+-- The named settings of many photos, with what they were shot with.
+function DevelopActions.getMany(params)
+    if type(params.parameters) ~= "table" or #params.parameters == 0 then
+        fail("parameters is required")
+    end
+    local photos, missing = ActionUtils.resolveTargets(params)
+    local rows = {}
+    for index, photo in ipairs(photos) do
+        local current, chosen = settingsOf(photo), {}
+        for _, name in ipairs(params.parameters) do
+            chosen[name] = current[name]
+        end
+        rows[index] = {
+            local_id = photo.localIdentifier,
+            file_format = photo:getRawMetadata("fileFormat"),
+            camera = photo:getFormattedMetadata("cameraModel"),
+            iso = photo:getRawMetadata("isoSpeedRating"),
+            settings = chosen,
+        }
+    end
+    return { photos = rows, missing_ids = missing }
 end
 
 -- Writes settings to photos, then reads them back. Lightroom accepts unknown
@@ -127,6 +151,7 @@ function DevelopActions.applySettings(params)
     if type(params.settings) ~= "table" or next(params.settings) == nil then
         fail("settings must hold at least one develop setting")
     end
+    MaskWrite.refuseManySamples(params.settings.MaskGroupBasedCorrections)
     local photos, missing = ActionUtils.resolveTargets(params)
     return writeAndVerify(photos, missing, params, function(_, current)
         return DevelopKeys.translate(params.settings, current)

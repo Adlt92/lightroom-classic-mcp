@@ -99,12 +99,31 @@ async def create_virtual_copy(
 
 
 @tool("organize", write=True)
-async def import_photos(paths: list[str], collection_id: int | None = None) -> dict[str, Any]:
-    """Add files to the catalog where they are. Nothing is copied or moved."""
+async def import_photos(
+    paths: list[str],
+    collection_id: int | None = None,
+    develop_preset_uuid: str | None = None,
+    metadata_preset: str | None = None,
+    stack_with: int | None = None,
+) -> dict[str, Any]:
+    """Add files to the catalog where they are. Nothing is copied or moved.
+
+    develop_preset_uuid, from list_lightroom_presets, and metadata_preset, a name from
+    list_metadata_presets, are applied to new photos. stack_with puts them on top of this
+    photo, for a version retouched elsewhere.
+    """
     if not paths:
         raise ValueError("paths cannot be empty")
     return await call(
-        "catalog.import_photos", {"paths": paths, "collection_id": collection_id}, LONG_TIMEOUT_S
+        "catalog.import_photos",
+        {
+            "paths": paths,
+            "collection_id": collection_id,
+            "develop_preset_uuid": develop_preset_uuid,
+            "metadata_preset": metadata_preset,
+            "stack_with": stack_with,
+        },
+        LONG_TIMEOUT_S,
     )
 
 
@@ -131,6 +150,7 @@ async def export_photos(
     color_space: Literal["sRGB", "AdobeRGB", "ProPhotoRGB"] | None = None,
     sharpen: bool | None = None,
     remove_location: bool | None = None,
+    watermark: str | None = None,
     on_conflict: Literal["rename", "skip", "overwrite"] = "rename",
 ) -> dict[str, Any]:
     """Export photos with their edits to a folder, created if needed.
@@ -138,17 +158,25 @@ async def export_photos(
     Defaults: JPEG at quality 85, full size, sRGB, sharpened for screen, location kept.
     preset is a name from list_export_presets: it sets the format, size, sharpening,
     watermark, file names and metadata, and what you pass here wins over it. destination
-    can be left out when the preset has a folder. long_edge limits the size in pixels. A
+    can be left out when the preset has a folder. watermark is the name of a watermark
+    saved in Lightroom, or copyright for its simple one. long_edge limits the size in pixels. A
     folder that holds the originals is refused. on_conflict="overwrite" replaces existing
     files: ask the user first.
     """
     saved = export_presets.find(preset) if preset else {"settings": None, "destination": None}
+    settings = saved["settings"]
+    if watermark:
+        settings = {
+            **(settings or {}),
+            "LR_useWatermark": True,
+            "LR_watermarking_id": export_presets.watermark(watermark),
+        }
     return await call_on(
         "catalog.export_photos",
         local_ids,
         {
             "destination": text(destination or saved["destination"] or "", "destination"),
-            "preset_settings": saved["settings"],
+            "preset_settings": settings,
             "format": format,
             "quality": quality,
             "long_edge": long_edge,

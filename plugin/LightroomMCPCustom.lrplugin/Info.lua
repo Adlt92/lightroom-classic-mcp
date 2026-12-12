@@ -10,6 +10,8 @@ return {
     LrShutdownPlugin = "PluginShutdown.lua",
     LrShutdownApp = "AppShutdown.lua",
 
+    LrMetadataProvider = "NotesMetadata.lua",
+
     LrExportMenuItems = {
         {
             title = "Lightroom MCP: Start Bridge",
@@ -29,5 +31,5 @@ return {
         },
     },
 
-    VERSION = { major = 0, minor = 6, revision = 0, build = 0 },
+    VERSION = { major = 0, minor = 7, revision = 0, build = 0 },
 }

@@ -36,18 +36,25 @@ READ_COMMANDS = frozenset(
         "catalog.list_folders",
         "catalog.get_folder_photos",
         "catalog.get_collection_photos",
+        "catalog.photo_rows",
+        "catalog.list_metadata_presets",
         "develop.get_settings",
+        "develop.get_many",
         "develop.get_param_range",
         "develop.list_params",
         "develop.list_param_ranges",
         "develop.list_snapshots",
         "develop.list_lr_presets",
         "develop.get_lr_preset",
+        "develop.read_look",
         "masks.list",
         "masks.get_local_settings",
         "masks.list_local_params",
         "metadata.get_fields",
         "metadata.list_keywords",
+        "metadata.get_keyword",
+        "metadata.get_notes",
+        "publish.list",
         "ai.list_spots",
     }
 )
@@ -64,6 +71,8 @@ ID_SOURCES = frozenset(
         "catalog.search",
         "catalog.get_folder_photos",
         "catalog.get_collection_photos",
+        "catalog.photo_rows",
+        "publish.list",
     }
 )
 

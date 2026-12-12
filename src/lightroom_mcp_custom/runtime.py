@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+import time
 from collections.abc import Callable
 from typing import Any
 
@@ -66,7 +67,17 @@ to the keys of its process version. Use list_develop_groups for names and ranges
 - Before a large change, create_snapshot gives the user a way back.
 - Asked what to change, use review_photos: it shows the photo, measures it and lists
   starting points. Judge with the image, propose, and write once the user agrees.
+- compare_edits shows several edits or presets of a photo side by side and changes nothing:
+  use it to let the user choose.
+- analyze_editing_style gives the user's usual values. Propose edits close to them.
 - create_lightroom_preset saves the look of an edited photo, to apply to others.
+- For local changes, create_mask takes gradients, brushes, ranges, people and landscape
+  parts in one call. Place them from a preview, then look at the result.
+
+## Catalog
+- To write keywords or captions from what you see, look at the previews, propose them as a
+  list, and write once the user agrees. Use list_keywords to reuse the user's own words.
+- set_private_notes keeps the reasons of a selection without touching ratings.
 
 ## Output
 Books, contact sheets and slideshows are files made by this server. In Lightroom's own
@@ -78,7 +89,7 @@ user does the rest.
   with apply=true: it can use their Adobe generative credits.
 - suggest_culling only proposes. Let the user agree before writing ratings or flags.
 - When a write reports that its outcome is unknown, read the state before trying again.
-- Mask and AI tools open the photo in Develop, so the user sees Lightroom move.
+- AI tools, point colors and Auto open the photo in Develop, so the user sees Lightroom move.
 """
 
 mcp = FastMCP(name="lightroom-classic-mcp", instructions=INSTRUCTIONS)
@@ -142,6 +153,46 @@ async def call_on(
     return await call(
         command, {**(params or {}), "local_ids": validate_local_ids(local_ids)}, timeout_s
     )
+
+
+def merge(results: list[dict[str, Any]], failures: list[dict[str, Any]]) -> dict[str, Any]:
+    """Sum up work done photo by photo, and fail when none of it worked."""
+    if not results and failures:
+        raise RuntimeError(f"No photo was changed. {failures[0]['error']}")
+    return {"updated": len(results), "photos": results, "failures": failures}
+
+
+async def each_photo(
+    local_ids: list[int], work: Callable[[int], Any], budget_s: float = 240
+) -> dict[str, Any]:
+    """Run work(local_id) on each photo. What the time allows not is in remaining_ids."""
+    started = time.monotonic()
+    results: list[dict[str, Any]] = []
+    failures: list[dict[str, Any]] = []
+    ids = list(dict.fromkeys(local_ids))
+    remaining: list[int] = []
+    for index, local_id in enumerate(ids):
+        if index and time.monotonic() - started > budget_s:
+            remaining = ids[index:]
+            break
+        try:
+            results.append({"local_id": local_id, **await work(local_id)})
+        except (RuntimeError, ValueError) as exc:
+            failures.append({"local_id": local_id, "error": str(exc)})
+    return {**merge(results, failures), "remaining_ids": remaining}
+
+
+async def targets(local_ids: list[int] | None) -> list[int]:
+    """Return local_ids, or the photos selected in Lightroom."""
+    if local_ids is not None:
+        return validate_local_ids(local_ids) or []
+    found = await call("catalog.get_selected_photos", {"limit": 500})
+    ids = [photo["local_id"] for photo in found["photos"]]
+    if not ids:
+        raise ValueError("No photo is selected in Lightroom. Select one, or pass local_ids.")
+    if found.get("has_more"):
+        raise ValueError("More than 500 photos are selected. Pass local_ids.")
+    return ids
 
 
 def text(value: str, name: str) -> str:

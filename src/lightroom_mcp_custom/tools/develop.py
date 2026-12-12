@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
+from ..matching import CURVES
 from ..runtime import LONG_TIMEOUT_S, call, call_on, text, tool
 from ..validators import validate_develop_settings, validate_tone_curve
 from ..workflows import (
@@ -128,15 +129,24 @@ async def copy_develop_settings(
 
 @tool("develop", write=True)
 async def set_tone_curve(
-    points: list[list[float]],
+    points: list[list[float]] | None = None,
+    shape: str | None = None,
     channel: Literal["all", "red", "green", "blue"] = "all",
     local_ids: list[int] | None = None,
 ) -> dict[str, Any]:
     """Set the point curve, as [input, output] pairs from 0 to 255.
 
-    A straight line is [[0, 0], [255, 255]]. Light contrast:
-    [[0, 0], [64, 54], [192, 202], [255, 255]].
+    A straight line is [[0, 0], [255, 255]]. Or pass a ready shape: linear, soft_contrast,
+    medium_contrast, strong_contrast, matte, faded_film, bright, dark or negative. The
+    parametric curve is made of ordinary settings, such as ParametricShadows.
     """
+    if (points is None) == (shape is None):
+        raise ValueError("pass points or a shape")
+    if shape is not None:
+        if shape not in CURVES:
+            raise ValueError(f"unknown shape. Available: {', '.join(CURVES)}")
+        points = CURVES[shape]
+    assert points is not None
     suffix = "" if channel == "all" else channel.capitalize()
     return await _apply(
         {f"ToneCurvePV2012{suffix}": validate_tone_curve(points)},
