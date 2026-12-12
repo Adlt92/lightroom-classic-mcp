@@ -8,7 +8,7 @@ return {
     LrInitPlugin = "PluginInit.lua",
     LrForceInitPlugin = true,
     LrShutdownPlugin = "PluginShutdown.lua",
-    LrShutdownApp = "PluginShutdown.lua",
+    LrShutdownApp = "AppShutdown.lua",
 
     LrExportMenuItems = {
         {

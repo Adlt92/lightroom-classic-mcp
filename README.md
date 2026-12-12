@@ -32,6 +32,10 @@ That one command:
 - registers the MCP server with Codex
 - registers the MCP server with Claude
 
+It needs Python 3.10 or later and picks a suitable version by itself. If there is
+none, it gets Python 3.12 with [uv](https://docs.astral.sh/uv/) when uv is
+installed. Set `LIGHTROOM_BOOTSTRAP_PYTHON` to choose the Python yourself.
+
 By default, the registered MCP command expects Lightroom to already be open.
 That avoids surprising app launches when Codex or Claude probes the server.
 

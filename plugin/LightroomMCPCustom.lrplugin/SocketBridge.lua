@@ -25,6 +25,9 @@ local state = {
     startedAt = nil,
     token = nil,
     needsRestart = false,
+    -- Grows at each stop, so that a restart still waiting knows it was cancelled.
+    stops = 0,
+    openLoops = 0,
 }
 
 local PORT_FILE = Config.portFile()
@@ -250,26 +253,45 @@ local function processChunk(chunk, sourceSocket)
     end
 end
 
+local function closeBridge()
+    if not state.running then
+        return
+    end
+    state.running = false
+
+    for _, socket in ipairs({ state.senderSocket or false, state.receiverSocket or false }) do
+        if socket then
+            pcall(function()
+                socket:close()
+            end)
+        end
+    end
+
+    cleanupPortFile()
+end
+
 local function scheduleRestart()
     if state.needsRestart then
         return
     end
 
     state.needsRestart = true
+    local stops = state.stops
     Logger.info("Scheduling bridge restart...")
 
     LrTasks.startAsyncTask(function()
         LrTasks.sleep(1.0)
-
-        if not state.needsRestart then
+        -- A stop during either wait, such as Lightroom quitting, wins.
+        if state.stops ~= stops then
             return
         end
 
         Logger.info("Executing deferred bridge restart")
-        SocketBridge.stop()
+        closeBridge()
         LrTasks.sleep(0.5)
-        SocketBridge.start()
-        state.needsRestart = false
+        if state.stops == stops then
+            SocketBridge.start()
+        end
     end)
 end
 
@@ -302,6 +324,16 @@ function SocketBridge.start()
 
     LrTasks.startAsyncTask(function()
         LrFunctionContext.callWithContext("LightroomMCPCustomBridge", function(context)
+            state.openLoops = state.openLoops + 1
+            context:addCleanupHandler(function()
+                state.openLoops = state.openLoops - 1
+                -- Only true when the sockets could not open or Lightroom ended this task.
+                if isCurrent() then
+                    Logger.error("The bridge ended on its own")
+                    closeBridge()
+                end
+            end)
+
             state.senderSocket = LrSocket.bind {
                 functionContext = context,
                 plugin = _PLUGIN,
@@ -401,34 +433,24 @@ function SocketBridge.start()
                 LrTasks.sleep(0.2)
             end
 
-            -- stop() closed the sockets and removed the port file.
+            -- closeBridge() closed the sockets and removed the port file.
             Logger.info("Socket bridge async loop ended")
         end)
     end)
 end
 
 function SocketBridge.stop()
-    if not state.running then
-        return
-    end
-
-    Logger.info("Stopping Lightroom MCP socket bridge")
-    state.running = false
+    state.stops = state.stops + 1
     state.needsRestart = false
-
-    if state.senderSocket then
-        pcall(function()
-            state.senderSocket:close()
-        end)
+    if state.running then
+        Logger.info("Stopping Lightroom MCP socket bridge")
+        closeBridge()
     end
+end
 
-    if state.receiverSocket then
-        pcall(function()
-            state.receiverSocket:close()
-        end)
-    end
-
-    cleanupPortFile()
+-- True once no background task of the bridge is left.
+function SocketBridge.isFinished()
+    return not state.running and state.openLoops == 0
 end
 
 function SocketBridge.status()
