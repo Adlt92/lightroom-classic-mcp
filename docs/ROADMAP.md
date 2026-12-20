@@ -38,10 +38,25 @@ read-back and a way back. **Own**: done by this server, outside Lightroom.
 - Homebrew formula for this fork: it works once 0.8.0 is released
 - Versions 1 and 2 of the `mcp` package
 - Tests on Linux, macOS and Windows, and a live test suite on a throwaway catalog
+- Plugins for Claude Code and Codex, installed from this repository, with a skill on how to work
+- An entry for the MCP Registry, and settings to copy for OpenCode and Antigravity
+- Installing without a clone: the Python package carries the Lightroom plugin (`uvx`)
+- Look-alike photos, whatever their file, size or date (**Own**)
+- Where missing files went, searched by name and size in given folders (**Own**)
+- Matching contrast and saturation, besides light and balance (**Own**)
+- Book covers with their spine, worked out from the number of pages (**Own**)
+- Sharpening for matte or glossy paper in books, contact sheets and prints (**Own**)
+- Guided Upright with lines given by the assistant (**Format**, found by Automaat/lightroom-mcp)
+- Dust spots circled on the image, and tilted horizons measured (**Own**)
+- How a write ended when its reply was lost (`get_write_result`)
+- Windows: files given with / are imported and found. Process versions are read as numbers here, so other languages do not matter
+- Masks written only in the versions where they were tested: 15.0 to 16.0
+- Screens in the conversation (MCP Apps): culling board, before and after slider, series check
 
 ## In progress
 
-- Release 0.8.0: the new plugin still has to pass the live tests in Lightroom
+- Release 0.8.0: the new plugin still has to pass the live tests in Lightroom, Guided Upright and
+  the outcome of lost writes included
 
 ## Blocked
 
@@ -54,6 +69,9 @@ read-back and a way back. **Own**: done by this server, outside Lightroom.
 | Publish services, checked for real | A configured publish service |
 | Photoshop, checked for real | A computer with Photoshop |
 | GitHub tests at every push | Workflows on this fork: so far they only start by hand |
+| The Codex plugin, checked for real | Codex on this computer; its documentation shows plugins with remote servers only |
+| The screens, checked in Claude | A Claude app that shows MCP Apps from a local server |
+| The MCP Registry entry, published | The 0.8.0 release, then signing in to the registry with GitHub |
 
 No function for plugins was found for these in Lightroom Classic 16.0.1:
 
@@ -69,18 +87,9 @@ Lightroom, so it is left out on purpose.
 
 ## To do
 
-- Plugins for Claude Code and Codex, installed from this repository
-- An entry in the MCP Registry, and settings to copy for Antigravity and OpenCode
-- Duplicates that look alike but are different files (**Own**)
-- Saying where missing files are now. The plugin cannot relink them (**Own**)
-- Matching more than light and balance: contrast, saturation, colors of the shadows and highlights (**Own**)
-- A separate book cover with its spine, as printing companies ask (**Own**)
-- Sharpening for print in the files this server makes (**Own**)
-- Guided Upright with lines given by the assistant. Automaat/lightroom-mcp found how: write the lines, then let Develop compute (**Format**)
-- Finding dust and tilted horizons, marked on the image, without changing anything (**Own**)
-- Recovering the result of a write whose reply was lost, instead of only refusing to send it again
-- Windows: import paths, and process versions shown in another language (fixed in Automaat/lightroom-mcp 0.29)
-- Interactive screens in Claude (MCP Apps): a culling board, a before and after slider, a batch to check before it is applied
+- Masks on Lightroom 16.1: run the live tests there, then allow it (**Format**)
+- Copied color-range samples on turned photos: check that they keep their place, as Automaat/lightroom-mcp found they may not (**Format**)
+- HDR settings: say in the tools that they are written without a check of the rendered result
 
 ## Ideas
 
@@ -88,6 +97,7 @@ Lightroom, so it is left out on purpose.
 - Jobs that go on after the assistant is closed (**Own**)
 - Masks of one chosen person, or of one object. The stored format points at them by place (**Format**)
 - Choosing the subject that counts when matching, such as skin (**Own**)
+- Matching the colors of the shadows and highlights too (**Own**)
 - Place names from GPS
 - Keyword sets: no function was found for them so far
 - Templates for Lightroom's Print and Slideshow modules, written as files (**Format**)
