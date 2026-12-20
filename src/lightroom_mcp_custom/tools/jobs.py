@@ -20,8 +20,8 @@ _BY_PHOTO = {
 }  # fmt: skip
 # Tools that make one file of all the photos.
 _WHOLE = (
-    "create_contact_sheet", "create_photo_book", "create_print_package", "create_slideshow",
-    "create_video_slideshow", "create_web_gallery",
+    "create_book_cover", "create_contact_sheet", "create_photo_book", "create_print_package",
+    "create_slideshow", "create_video_slideshow", "create_web_gallery",
 )  # fmt: skip
 _KEPT = 20
 # The same step failing this often in a row means the next ones will fail too.
@@ -158,7 +158,7 @@ async def start_job(
     apply_lightroom_preset, auto_tone, auto_white_balance, build_smart_previews, copy_masks,
     create_mask, enhance_photos, export_photos, export_versions, match_photos (with a
     reference_id), set_profile, set_reflection_removal, update_ai_settings. Tools that make
-    one file run in one piece: create_contact_sheet, create_photo_book,
+    one file run in one piece: create_book_cover, create_contact_sheet, create_photo_book,
     create_print_package, create_slideshow, create_video_slideshow, create_web_gallery.
     Jobs run one after the other, and end when the assistant is closed.
     """

@@ -308,3 +308,67 @@ def test_starting_points() -> None:
     assert advice(200)["Exposure"] < 0
     assert advice(255, Highlights2012=-80)["Highlights"] == -100
     assert "Exposure" not in advice(120)
+
+
+def test_print_sharpening_raises_edge_contrast() -> None:
+    picture = Image.new("RGB", (200, 200), (90, 90, 90))
+    picture.paste((160, 160, 160), (100, 0, 200, 200))
+
+    def spread(paper: str) -> int:
+        page = layouts.Page(210, 297, sharpen=paper)
+        row = layouts.sharpened(picture, page).convert("L").crop((90, 100, 110, 101))
+        values = list(row.getdata())
+        return max(values) - min(values)
+
+    assert spread("none") == 70
+    assert spread("glossy") > 70
+    assert spread("matte") > spread("glossy")
+
+
+async def test_sharpened_print_package(lr: ExportingBridge, tmp_path: Path) -> None:
+    made = await use(
+        "create_print_package", destination=str(tmp_path / "a.pdf"), local_ids=[1],
+        sizes=["10x15"], dpi=100, print_sharpening="matte",
+    )  # fmt: skip
+    assert made["prints"] == 1
+
+
+async def test_book_cover(lr: ExportingBridge, tmp_path: Path) -> None:
+    made = await use(
+        "create_book_cover", destination=str(tmp_path / "cover.pdf"), front_id=1, back_id=2,
+        title="Été", spine_text="Été 2026", page_count=120, paper="A5", landscape=False,
+        dpi=100, crop_marks=False,
+    )  # fmt: skip
+    # 120 pages of 0.1 mm sheets: a 6 mm spine between two A5 pages and 3 mm of bleed.
+    assert made["spine_mm"] == 6
+    assert made["sheet_mm"] == [148 * 2 + 6 + 6, 216]
+    with PdfParser(made["file"]) as document:
+        box = document.read_indirect(document.pages[0])[b"MediaBox"]
+    assert round(float(box[2]) / 72 * 25.4) == 308
+    with pytest.raises(Exception, match="spine_mm or page_count"):
+        await use("create_book_cover", destination=str(tmp_path / "x.pdf"), front_id=1)
+    with pytest.raises(Exception, match="leave back_id out"):
+        await use(
+            "create_book_cover", destination=str(tmp_path / "x.pdf"), front_id=1, back_id=2,
+            spine_mm=8, wrap=True,
+        )  # fmt: skip
+
+
+def test_cover_layout_puts_the_spine_between_the_pages(tmp_path: Path) -> None:
+    red, blue = tmp_path / "red.jpg", tmp_path / "blue.jpg"
+    Image.new("RGB", (300, 400), (220, 0, 0)).save(red)
+    Image.new("RGB", (300, 400), (0, 0, 220)).save(blue)
+    page = layouts.Page(100, 150, dpi=50, bleed=3)
+    sheet = layouts.book_cover(
+        page, 20, layouts.Photo(red), layouts.Photo(blue), spine_text="Titre"
+    )
+    middle = sheet.height // 2
+    assert sheet.size == (page.px(226), page.px(156))
+    assert sheet.getpixel((page.px(50), middle))[2] > 200  # back on the left
+    assert sheet.getpixel((page.px(170), middle))[0] > 200  # front on the right
+    spine = [sheet.getpixel((page.px(113), y)) for y in range(sheet.height)]
+    assert any(pixel != (255, 255, 255) for pixel in spine)  # the spine is written
+    marked = layouts.book_cover(
+        layouts.Page(100, 150, dpi=50, bleed=3, marks=True), 20, layouts.Photo(red)
+    )
+    assert marked.width > sheet.width

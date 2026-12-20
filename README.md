@@ -160,7 +160,7 @@ measurements, the main sliders and starting points, and changes nothing.
 
 ## Tools
 
-151 tools in eight sets. Choose some with `LIGHTROOM_MCP_TOOLSETS`: a shorter list costs the
+153 tools in eight sets. Choose some with `LIGHTROOM_MCP_TOOLSETS`: a shorter list costs the
 assistant less to read.
 
 | Set | What it does |
@@ -171,7 +171,7 @@ assistant less to read.
 | `organize` | Collections, smart collections, virtual copies, import, export with your own export presets, library filters, catalog report, duplicates, missing files, smart previews, removing photos from the catalog |
 | `masks` | Gradients, brushes, color and luminance ranges, subject, sky, background, people, landscape; add, subtract, intersect; sliders, curves, precise colors; copying masks to other photos |
 | `ai` | Denoise, Raw Details, Super Resolution, reflections, passers-by, lens blur, point color, retouching spots |
-| `output` | Contact sheets, prints at exact sizes, photo books, web galleries, slideshows, videos, several exports at once, export presets, publish services, Photoshop |
+| `output` | Contact sheets, prints at exact sizes, photo books and their covers with the spine, web galleries, slideshows, videos, several exports at once, export presets, publish services, Photoshop |
 | `capture` | Tethered shooting: start, trigger the camera, stop |
 
 Glow, Projection and HDR, new in recent versions, are ordinary develop settings.
@@ -203,6 +203,8 @@ server makes the files itself, from photos that Lightroom renders with their edi
 - `create_contact_sheet`: a PDF or JPEG pages, from a grid of thumbnails to one print per page
 - `create_print_package`: photos at exact sizes to cut out, such as one 10x15 and eight identity photos
 - `create_photo_book`: a PDF with a cover, text pages, full-page photos and photos over two pages, with the bleed and crop marks a printing company asks for
+- `create_book_cover`: the cover of a printed book on one sheet, back, spine and front, with the spine width worked out from the number of pages
+- each of them can sharpen the photos at their printed size, for matte or glossy paper (`print_sharpening`)
 - `create_web_gallery`: a folder to put on any web server
 - `create_slideshow`: one HTML file that plays offline, with music if you give it a file
 - `create_video_slideshow`: an MP4 with fades, slow zooms and music. It needs ffmpeg: `brew install ffmpeg`

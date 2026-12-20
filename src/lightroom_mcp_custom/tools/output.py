@@ -17,6 +17,7 @@ from .organize import EXPORT_TIMEOUT_S
 
 Paper = Literal["A3", "A4", "A5", "letter", "10x15", "13x18", "20x30", "square"]
 Caption = Literal["none", "file_name", "title", "caption", "date"]
+PrintPaper = Literal["none", "matte", "glossy"]
 
 
 def _target(destination: str, suffixes: tuple[str, ...]) -> Path:
@@ -88,17 +89,19 @@ async def create_contact_sheet(
     dpi: int = 300,
     dark: bool = False,
     icc_profile: str | None = None,
+    print_sharpening: PrintPaper = "none",
 ) -> dict[str, Any]:
     """Make pages with photos in a grid, ready to print: a .pdf, or .jpg pages.
 
     Photos keep their edits and are never cropped. columns=1 and rows=1 make one print
     per page; margin_mm=0 removes the border. Lightroom is not asked to print: the
     user prints the file. icc_profile, a name or a path, converts the colors for a
-    printer and paper: the user then prints without color management.
+    printer and paper: the user then prints without color management. print_sharpening
+    sharpens each photo at its printed size, for matte or glossy paper.
     """
     if not (1 <= columns <= 12 and 1 <= rows <= 12):
         raise ValueError("columns and rows go from 1 to 12")
-    page = _page(paper, landscape, margin_mm, gap_mm, dpi, dark)
+    page = replace(_page(paper, landscape, margin_mm, gap_mm, dpi, dark), sharpen=print_sharpening)
     target = _target(destination, (".pdf", ".jpg", ".jpeg"))
     edge = round(page.long_edge / min(columns, rows))
     _check_profile(icc_profile)
@@ -211,6 +214,7 @@ async def create_photo_book(
     bleed_mm: float = 0,
     crop_marks: bool = False,
     icc_profile: str | None = None,
+    print_sharpening: PrintPaper = "none",
 ) -> dict[str, Any]:
     """Make a photo book as a .pdf, with a cover when there is a title.
 
@@ -222,7 +226,8 @@ async def create_photo_book(
     blank. Page 1 is on the right. Without pages, photos follow each other in order.
 
     For a printing company, use its bleed, often 3 mm, with crop_marks and icc_profile if it
-    asks for them. This is a file of this server, not a book of Lightroom's Book module,
+    asks for them. print_sharpening sharpens each photo at its printed size, for matte or
+    glossy paper. This is a file of this server, not a book of Lightroom's Book module,
     which plugins cannot fill.
     """
     if not 1 <= photos_per_page <= layouts.MAX_PER_PAGE:
@@ -242,7 +247,10 @@ async def create_photo_book(
         raise ValueError("cover_id needs a title: there is no cover without one")
     _check_profile(icc_profile)
     page = replace(
-        _page(paper, landscape, margin_mm, gap_mm, dpi, dark), bleed=bleed_mm, marks=crop_marks
+        _page(paper, landscape, margin_mm, gap_mm, dpi, dark),
+        bleed=bleed_mm,
+        marks=crop_marks,
+        sharpen=print_sharpening,
     )
     target = _target(destination, (".pdf",))
     wanted = local_ids
@@ -273,6 +281,88 @@ async def create_photo_book(
     return {"file": str(target), "pages": count, "photos": len(inside), **rest}
 
 
+def _focus(value: list[float] | None) -> tuple[float, float]:
+    focus = [0.5, 0.5] if value is None else value
+    if len(focus) != 2 or not all(0 <= number <= 1 for number in focus):
+        raise ValueError("focus must be [x, y], from 0 to 1")
+    return focus[0], focus[1]
+
+
+@tool("output", write=True)
+async def create_book_cover(
+    destination: str,
+    front_id: int,
+    back_id: int | None = None,
+    title: str = "",
+    subtitle: str = "",
+    spine_text: str = "",
+    back_text: str = "",
+    spine_mm: float | None = None,
+    page_count: int | None = None,
+    sheet_mm: float = 0.1,
+    paper: Paper = "A4",
+    landscape: bool = True,
+    wrap: bool = False,
+    focus: list[float] | None = None,
+    spine_upward: bool = False,
+    bleed_mm: float = 3,
+    crop_marks: bool = True,
+    dark: bool = False,
+    dpi: int = 300,
+    icc_profile: str | None = None,
+    print_sharpening: PrintPaper = "none",
+) -> dict[str, Any]:
+    """Make the cover of a printed book as one .pdf sheet: back, spine and front.
+
+    paper and landscape are the size of one page of the book, as in create_photo_book.
+    Give the spine width the printing company asks for in spine_mm, or page_count and the
+    thickness of one sheet of its paper (sheet_mm, often 0.1): two pages make one sheet.
+    front_id fills the front; with wrap it runs over the spine and the back too, cropped
+    around focus [x, y]. back_id fills the back; back_text writes on it. spine_upward writes
+    the spine from bottom to top, as many French books do. Without a printing company's
+    rules, bleed_mm 3 and crop marks are usual.
+    """
+    if (spine_mm is None) == (page_count is None):
+        raise ValueError("give spine_mm or page_count, not both")
+    if page_count is not None:
+        if not (4 <= page_count <= 1000 and 0.03 <= sheet_mm <= 0.5):
+            raise ValueError("page_count goes from 4 to 1000, and sheet_mm from 0.03 to 0.5")
+        spine_mm = round(page_count / 2 * sheet_mm, 2)
+    assert spine_mm is not None
+    if not 0 <= spine_mm <= 100:
+        raise ValueError("spine_mm goes from 0 to 100")
+    if not 0 <= bleed_mm <= 20:
+        raise ValueError("bleed_mm goes from 0 to 20")
+    if wrap and back_id is not None:
+        raise ValueError("with wrap, the front photo covers the back: leave back_id out")
+    _check_profile(icc_profile)
+    page = replace(
+        _page(paper, landscape, 12, 4, dpi, dark),
+        bleed=bleed_mm,
+        marks=crop_marks,
+        sharpen=print_sharpening,
+    )
+    target = _target(destination, (".pdf",))
+    wanted = [front_id] if back_id is None else [front_id, back_id]
+    edge = page.px(2 * page.width + spine_mm + 2 * bleed_mm) if wrap else page.long_edge
+    with tempfile.TemporaryDirectory(prefix="lightroom-mcp-") as folder:
+        ids, photos, rest = await _render(folder, wanted, edge, "none")
+        if front_id not in ids:
+            raise RuntimeError(f"the front photo could not be exported: {rest['failed_files'][:1]}")
+        front = photos[ids.index(front_id)]
+        back = photos[ids.index(back_id)] if back_id in ids else None
+        sheet = layouts.book_cover(
+            page, spine_mm, front, back, title=title, subtitle=subtitle, spine_text=spine_text,
+            back_text=back_text, wrap=wrap, focus=_focus(focus), upward=spine_upward,
+        )  # fmt: skip
+        await to_thread.run_sync(layouts.save_pdf, _colors([sheet], icc_profile), target, dpi)
+    width = round(2 * page.width + spine_mm + 2 * bleed_mm, 1)
+    return {
+        "file": str(target), "spine_mm": spine_mm,
+        "sheet_mm": [width, round(page.height + 2 * bleed_mm, 1)], **rest,
+    }  # fmt: skip
+
+
 def _size(value: str) -> tuple[float, float]:
     """Read a print size in centimetres, such as 10x15, as millimetres."""
     match = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*x\s*(\d+(?:\.\d+)?)\s*", value)
@@ -292,18 +382,20 @@ async def create_print_package(
     cut_marks: bool = True,
     dpi: int = 300,
     icc_profile: str | None = None,
+    print_sharpening: PrintPaper = "none",
 ) -> dict[str, Any]:
     """Lay out each photo at exact sizes to cut out, on as few pages as it can.
 
     sizes are in centimetres and repeat for copies: ["10x15", "5x7.5", "5x7.5"], or eight
     times "3.5x4.5" for identity photos. Photos are cropped around their middle to fill
     each size: crop them in Lightroom first when the framing matters. Writes a .pdf or .jpg
-    pages. The user prints at 100 %, without fitting to the page.
+    pages. The user prints at 100 %, without fitting to the page. print_sharpening sharpens
+    each print at its size, for matte or glossy paper.
     """
     if not 1 <= len(sizes) <= 100:
         raise ValueError("give 1 to 100 sizes")
     wanted = [_size(value) for value in sizes]
-    page = _page(paper, False, margin_mm, gap_mm, dpi, False)
+    page = replace(_page(paper, False, margin_mm, gap_mm, dpi, False), sharpen=print_sharpening)
     _check_profile(icc_profile)
     target = _target(destination, (".pdf", ".jpg", ".jpeg"))
     # Twice the long side, so that a crop to another shape stays sharp.

@@ -12,7 +12,7 @@ from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from PIL import Image, ImageCms, ImageDraw, ImageFont, ImageOps
+from PIL import Image, ImageCms, ImageDraw, ImageFilter, ImageFont, ImageOps
 
 # Width and height in millimetres, portrait.
 PAPERS = {
@@ -55,6 +55,8 @@ class Page:
     # What the printer cuts off around the page, and marks that show where.
     bleed: float = 0
     marks: bool = False
+    # Paper the photos are sharpened for, at their final size: none, matte or glossy.
+    sharpen: str = "none"
 
     @classmethod
     def of(cls, paper: str, landscape: bool, **look: float | int | bool) -> Page:
@@ -122,12 +124,24 @@ def _open(path: Path, size: tuple[int, int]) -> Image.Image:
         return ImageOps.exif_transpose(image).convert("RGB")
 
 
+# Unsharp mask at 300 dpi, scaled with the resolution. Ink spreads more on matte paper.
+_SHARPENING = {"matte": (1.0, 110, 2), "glossy": (0.8, 80, 2)}
+
+
+def sharpened(image: Image.Image, page: Page) -> Image.Image:
+    """Sharpen a photo at its final size, for the paper of the page."""
+    if page.sharpen not in _SHARPENING:
+        return image
+    radius, percent, threshold = _SHARPENING[page.sharpen]
+    return image.filter(ImageFilter.UnsharpMask(radius * page.dpi / 300, percent, threshold))
+
+
 def _place(canvas: Image.Image, photo: Photo, box: Box, page: Page, text_height: float) -> None:
     """Draw a whole photo in the box, never cropped, with its caption under it."""
     left, top, width, height = box
     room = height - text_height
     image = _open(photo.path, (round(width), round(room)))
-    image = ImageOps.contain(image, (max(1, round(width)), max(1, round(room))))
+    image = sharpened(ImageOps.contain(image, (max(1, round(width)), max(1, round(room)))), page)
     x = round(left + (width - image.width) / 2)
     y = round(top + (room - image.height) / 2)
     canvas.paste(image, (x, y))
@@ -246,9 +260,12 @@ class Leaf:
     focus: tuple[float, float] = (0.5, 0.5)
 
 
-def _fill(photo: Photo, width: int, height: int, focus: tuple[float, float]) -> Image.Image:
-    """Return the photo cropped to this size, around its focus."""
-    return ImageOps.fit(_open(photo.path, (width, height)), (width, height), centering=focus)
+def _fill(
+    photo: Photo, width: int, height: int, focus: tuple[float, float], page: Page
+) -> Image.Image:
+    """Return the photo cropped to this size, around its focus, sharpened for the paper."""
+    image = ImageOps.fit(_open(photo.path, (width, height)), (width, height), centering=focus)
+    return sharpened(image, page)
 
 
 def wrap(canvas: Image.Image, text: str, width: float, pixels: int) -> list[str]:
@@ -366,7 +383,7 @@ def book(
             # Each half goes over the fold by the bleed, as printers ask.
             bleed = page.px(page.bleed)
             whole = _fill(
-                photos[leaf.photos[0]], 2 * (blank.width - bleed), blank.height, leaf.focus
+                photos[leaf.photos[0]], 2 * (blank.width - bleed), blank.height, leaf.focus, page
             )
             half = blank.width - 2 * bleed
             for left in (0, half):
@@ -376,7 +393,7 @@ def book(
         number += 1
         if leaf.layout == "full":
             photo = photos[leaf.photos[0]]
-            yield finished(_fill(photo, blank.width, blank.height, leaf.focus), page)
+            yield finished(_fill(photo, blank.width, blank.height, leaf.focus, page), page)
             continue
         canvas = _leaf(leaf, photos, page)
         if page_numbers and page.margin >= 8 and (leaf.photos or leaf.text):
@@ -446,7 +463,9 @@ def print_package(
             with Image.open(photo.path) as image:
                 size = ImageOps.exif_transpose(image).size
             turned = (size[0] > size[1]) != (width > height) and width != height
-            picture = _fill(photo, *((height, width) if turned else (width, height)), (0.5, 0.5))
+            picture = _fill(
+                photo, *((height, width) if turned else (width, height)), (0.5, 0.5), page
+            )
             if turned:
                 picture = picture.transpose(Image.Transpose.ROTATE_90)
             canvas.paste(picture, (margin + left, margin + top))
@@ -503,6 +522,77 @@ def to_profile(pages: Iterable[Image.Image], profile: Path) -> Iterator[Image.Im
         assert out is not None
         out.info["icc_profile"] = profile.read_bytes()
         yield out
+
+
+def book_cover(
+    page: Page,
+    spine: float,
+    front: Photo | None,
+    back: Photo | None = None,
+    *,
+    title: str = "",
+    subtitle: str = "",
+    spine_text: str = "",
+    back_text: str = "",
+    wrap: bool = False,
+    focus: tuple[float, float] = (0.5, 0.5),
+    upward: bool = False,
+) -> Image.Image:
+    """Draw a whole cover on one sheet: back, spine and front, with the bleed around.
+
+    page is one side of the book. spine is in millimetres. With wrap, the front photo runs
+    over the back and the spine too. upward writes the spine from bottom to top.
+    """
+    bleed, side, ridge = page.px(page.bleed), page.px(page.width), page.px(spine)
+    height = page.px(page.height) + 2 * bleed
+    canvas = Image.new("RGB", (2 * side + ridge + 2 * bleed, height), page.paper)
+    front_left = bleed + side + ridge
+    if wrap and front:
+        canvas.paste(_fill(front, canvas.width, height, focus, page), (0, 0))
+    else:
+        if front:
+            canvas.paste(_fill(front, side + bleed, height, focus, page), (front_left, 0))
+        if back:
+            canvas.paste(_fill(back, side + bleed, height, (0.5, 0.5), page), (0, 0))
+    ink = page.ink
+    size = min(page.px(12), round(side / 12))
+    if title:
+        top = bleed + page.px(page.height) * 0.68
+        if front:
+            # A band behind the title, so it reads over any photo.
+            tall = round(size * (3.4 if subtitle else 2.2))
+            band = Image.new("RGBA", (side + bleed, tall), (0, 0, 0, 110))
+            canvas.paste(band, (front_left, round(top - size * 0.6)), band)
+            ink = "#f2f2f2"
+        write_line(canvas, title, (front_left, top, side, size), size, ink)
+        if subtitle:
+            under = (front_left, top + size * 1.5, side, size)
+            write_line(canvas, subtitle, under, round(size * 0.5), ink)
+    if back_text:
+        inset = page.px(max(page.margin, 15))
+        box = (bleed + inset, bleed + inset, side - 2 * inset, page.px(page.height) - 2 * inset)
+        # Light letters over a photo.
+        _write_text(canvas, back_text, box, replace(page, dark=page.dark or bool(back or wrap)))
+    if spine_text and ridge >= page.px(4):
+        # Written along the spine, at most 70 % of its width high.
+        strip = Image.new("RGBA", (page.px(page.height), ridge), (0, 0, 0, 0))
+        letters = min(round(ridge * 0.7), page.px(9))
+        box = (page.px(10), (ridge - letters) / 2, strip.width - page.px(20), letters)
+        color = "#f2f2f2" if wrap and front else page.ink
+        write_line(strip, spine_text, box, letters, color)
+        turned = strip.rotate(90 if upward else -90, expand=True)
+        canvas.paste(turned, (bleed + side, bleed), turned)
+    if not page.marks:
+        return canvas
+    marked = finished(canvas, replace(page, width=2 * page.width + spine))
+    # Fold marks above and below each edge of the spine.
+    draw, edge = ImageDraw.Draw(marked), page.px(9)
+    thin, length = max(1, page.px(0.1)), page.px(5)
+    for x in (edge + bleed + side, edge + bleed + side + ridge):
+        draw.line([(x, edge - page.px(2)), (x, edge - page.px(2) - length)], "black", thin)
+        bottom = marked.height - edge + page.px(2)
+        draw.line([(x, bottom), (x, bottom + length)], "black", thin)
+    return marked
 
 
 def save_pdf(pages: Iterable[Image.Image], path: Path, dpi: int) -> int:
