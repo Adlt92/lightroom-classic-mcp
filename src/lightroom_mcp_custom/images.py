@@ -134,6 +134,28 @@ def group_bursts(
     return groups
 
 
+def group_look_alikes(
+    photos: list[dict[str, Any]], min_similarity: float = 0.9
+) -> list[list[dict[str, Any]]]:
+    """Group photos that look alike, whenever they were taken. Each needs "stats"."""
+    parent = list(range(len(photos)))
+
+    def root(index: int) -> int:
+        while parent[index] != index:
+            parent[index] = parent[parent[index]]
+            index = parent[index]
+        return index
+
+    for first, a in enumerate(photos):
+        for second in range(first + 1, len(photos)):
+            if similarity(a["stats"], photos[second]["stats"]) >= min_similarity:
+                parent[root(second)] = root(first)
+    groups: dict[int, list[dict[str, Any]]] = {}
+    for index, photo in enumerate(photos):
+        groups.setdefault(root(index), []).append(photo)
+    return [group for group in groups.values() if len(group) > 1]
+
+
 def keeper_score(stats: PhotoStats) -> float:
     """Rank photos of one burst: sharp first, clipped areas cost points."""
     clipped = stats.shadows_clipped_pct + stats.highlights_clipped_pct

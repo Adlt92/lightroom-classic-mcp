@@ -17,11 +17,17 @@ _LINEAR = tuple(
 
 @dataclass(frozen=True)
 class Tone:
-    """Brightness in stops, warmth as log2(red/blue), green as log2(green/mean of the two)."""
+    """Brightness in stops, warmth as log2(red/blue), green as log2(green/mean of the two).
+
+    contrast is log2 of the spread of the grey values, colors log2 of how colorful the
+    picture is (Hasler and Süsstrunk): one more means twice as much.
+    """
 
     light: float
     warmth: float
     green: float
+    contrast: float = 0
+    colors: float = 0
 
 
 def tone(jpeg: bytes) -> Tone:
@@ -32,8 +38,17 @@ def tone(jpeg: bytes) -> Tone:
     data = picture.tobytes()
     lights = []
     sums = [0.0, 0.0, 0.0]
+    # Sums and squares of grey, red against green, yellow against blue.
+    moments = [0.0] * 6
     for index in range(0, len(data), 3):
         red, green, blue = data[index], data[index + 1], data[index + 2]
+        grey, rg, yb = 0.299 * red + 0.587 * green + 0.114 * blue, red - green, (red + green) / 2 - blue
+        moments[0] += grey
+        moments[1] += grey * grey
+        moments[2] += rg
+        moments[3] += rg * rg
+        moments[4] += yb
+        moments[5] += yb * yb
         values = _LINEAR[red], _LINEAR[green], _LINEAR[blue]
         lights.append(0.2126 * values[0] + 0.7152 * values[1] + 0.0722 * values[2])
         if max(red, green, blue) < 250 and min(red, green, blue) > 8:
@@ -43,19 +58,30 @@ def tone(jpeg: bytes) -> Tone:
     lights.sort()
     middle = lights[len(lights) // 4 : max(len(lights) * 3 // 4, len(lights) // 4 + 1)]
     light = math.log2(max(sum(middle) / len(middle), 1e-4))
+    count = len(data) // 3
+
+    def spread(total: float, squares: float) -> tuple[float, float]:
+        mean = total / count
+        return mean, math.sqrt(max(squares / count - mean * mean, 0))
+
+    _, grey_spread = spread(moments[0], moments[1])
+    (rg_mean, rg_spread), (yb_mean, yb_spread) = spread(*moments[2:4]), spread(*moments[4:6])
+    colorful = math.hypot(rg_spread, yb_spread) + 0.3 * math.hypot(rg_mean, yb_mean)
+    contrast, colors = math.log2(grey_spread + 1), math.log2(colorful + 1)
     if min(sums) <= 0:
-        return Tone(light, 0, 0)
+        return Tone(light, 0, 0, contrast, colors)
     red, green, blue = sums
-    return Tone(light, math.log2(red / blue), math.log2(green / math.sqrt(red * blue)))
+    return Tone(
+        light, math.log2(red / blue), math.log2(green / math.sqrt(red * blue)), contrast, colors
+    )
 
 
 def middle(tones: list[Tone]) -> Tone:
     """Return the typical tone of a series."""
-    return Tone(
-        statistics.median(item.light for item in tones),
-        statistics.median(item.warmth for item in tones),
-        statistics.median(item.green for item in tones),
-    )
+    return Tone(*(statistics.median(getattr(item, key) for item in tones) for key in _KEYS))
+
+
+_KEYS = ("light", "warmth", "green", "contrast", "colors")
 
 
 class Slider:

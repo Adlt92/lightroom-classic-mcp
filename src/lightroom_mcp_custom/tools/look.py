@@ -227,19 +227,22 @@ async def match_photos(
     reference_id: int | None = None,
     exposure: bool = True,
     white_balance: bool = False,
+    contrast: bool = False,
+    saturation: bool = False,
     strength: float = 100,
     passes: int = 3,
 ) -> dict[str, Any]:
-    """Bring photos to the same brightness, and the same color balance if asked.
+    """Bring photos to the same brightness, and the same color balance, contrast and
+    saturation if asked.
 
     The goal is reference_id, or the middle of the series when it is left out, which evens
     out a burst or a timelapse. Measures previews and moves Exposure, Temperature and Tint,
-    a few seconds a photo. Meant for photos of the same scene: it compares averages and does
+    Contrast and Saturation, a few seconds a photo. Meant for photos of the same scene: it compares averages and does
     not know the subject. strength=50 goes half of the way. For the whole look of a photo,
     use copy_develop_settings first.
     """
-    if not (exposure or white_balance):
-        raise ValueError("choose exposure, white_balance or both")
+    if not (exposure or white_balance or contrast or saturation):
+        raise ValueError("choose at least one of exposure, white_balance, contrast, saturation")
     if not (1 <= passes <= 5 and 0 < strength <= 100):
         raise ValueError("passes goes from 1 to 5, and strength up to 100")
     ids = await targets(local_ids)
@@ -264,7 +267,7 @@ async def match_photos(
         share = strength / 100
         wanted = matching.Tone(
             *(getattr(now, key) + (getattr(goal, key) - getattr(now, key)) * share
-              for key in ("light", "warmth", "green"))
+              for key in ("light", "warmth", "green", "contrast", "colors"))
         )  # fmt: skip
         light = matching.Slider(float(settings.get("Exposure2012") or 0), 1.1, -5, 5, 2)
         warm = tint = None
@@ -281,16 +284,28 @@ async def match_photos(
             )
             start = settings.get("Tint" if kelvin else "IncrementalTint") or 0
             tint = matching.Slider(float(start), -0.008, -150 if kelvin else -100, 150 if kelvin else 100, 40)
+        # Contrast and Saturation, with what they do to the measures at first.
+        spread = matching.Slider(float(settings.get("Contrast2012") or 0), 0.005, -100, 100, 40)
+        colorful = not settings.get("ConvertToGrayscale") and saturation
+        vivid = matching.Slider(float(settings.get("Saturation") or 0), 0.01, -100, 100, 40)
         written: dict[str, Any] = {}
         for _ in range(passes):
             gaps = [abs(wanted.light - now.light)] if exposure else []
             if balanced:
                 gaps += [abs(wanted.warmth - now.warmth), abs(wanted.green - now.green)]
+            if contrast:
+                gaps.append(abs(wanted.contrast - now.contrast))
+            if colorful:
+                gaps.append(abs(wanted.colors - now.colors))
             if max(gaps, default=0) < 0.04:
                 break
             written = {}
             if exposure:
                 written["Exposure"] = round(light.towards(now.light, wanted.light), 2)
+            if contrast:
+                written["Contrast"] = round(spread.towards(now.contrast, wanted.contrast))
+            if colorful:
+                written["Saturation"] = round(vivid.towards(now.colors, wanted.colors))
             if warm and tint:
                 value = warm.towards(now.warmth, wanted.warmth)
                 written["WhiteBalance"] = "Custom"
@@ -304,6 +319,14 @@ async def match_photos(
             "brightness_gap_stops": {
                 "before": round(first.light - goal.light, 2), "after": round(now.light - goal.light, 2),
             },
+            **({"contrast_gap": {
+                "before": round(first.contrast - goal.contrast, 2),
+                "after": round(now.contrast - goal.contrast, 2),
+            }} if contrast else {}),
+            **({"saturation_gap": {
+                "before": round(first.colors - goal.colors, 2),
+                "after": round(now.colors - goal.colors, 2),
+            }} if colorful else {}),
         }  # fmt: skip
 
     return await each_photo(ids, work)

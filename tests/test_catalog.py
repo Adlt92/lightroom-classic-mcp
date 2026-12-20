@@ -223,3 +223,20 @@ async def test_photoshop_must_be_there(lr: LuaPlugin, monkeypatch: pytest.Monkey
     monkeypatch.setattr(sharing, "_photoshop_missing", lambda: True)
     with pytest.raises(Exception, match="not installed"):
         await use("edit_in_photoshop", local_id=1)
+
+
+async def test_missing_files_are_found_in_their_new_folder(lr: LuaPlugin, tmp_path: Path) -> None:
+    old, new = tmp_path / "2024", tmp_path / "Archive" / "2024"
+    new.mkdir(parents=True)
+    for number in (1, 2):
+        (new / f"IMG_{number}.dng").write_bytes(b"x" * 10)
+        lr.run(f"world.photos[{number}].raw.path = '{(old / f'IMG_{number}.dng').as_posix()}'")
+    (tmp_path / "Archive" / "other").mkdir()
+    lr.run(f"world.photos[3].raw.path = '{(old / 'gone.dng').as_posix()}'")
+    found = await use("find_missing_files", search_folders=[str(tmp_path / "Archive")])
+    where = {photo["local_id"]: photo.get("found_at") for photo in found["missing"]}
+    assert where == {1: str(new / "IMG_1.dng"), 2: str(new / "IMG_2.dng"), 3: None}
+    assert found["found_count"] == 2
+    assert found["moved_folders"] == {str(old): str(new)}
+    with pytest.raises(Exception, match="full path"):
+        await use("find_missing_files", search_folders=["Archive"])

@@ -136,6 +136,39 @@ async def test_matching_a_series_goes_to_its_middle(lr: LuaPlugin, eyes: None) -
         await use("match_photos", local_ids=[1])
 
 
+def render_contrast(settings: dict[str, Any]) -> bytes:
+    """Two halves whose gap follows Contrast, tinted as much as Saturation says."""
+    gap = 30 * 2 ** (0.006 * float(settings.get("Contrast2012") or 0))
+    tint = 20 * 2 ** (0.012 * float(settings.get("Saturation") or 0))
+    picture = Image.new("RGB", (200, 100))
+    for left, grey in ((0, 128 - gap), (100, 128 + gap)):
+        color = tuple(round(min(255, max(0, v))) for v in (grey + tint, grey, grey - tint))
+        picture.paste(color, (left, 0, left + 100, 100))
+    out = io.BytesIO()
+    picture.save(out, "PNG")
+    return out.getvalue()
+
+
+async def test_matching_contrast_and_saturation(
+    lr: LuaPlugin, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def preview(local_id: int, size: int = 700, *, stale: bytes | None = None) -> bytes:
+        return render_contrast(await look._settings(local_id))
+
+    monkeypatch.setattr(look, "preview", preview)
+    lr.run("local s = world.photos[1].settings; s.Contrast2012, s.Saturation = 40, -30")
+    done = await use(
+        "match_photos", local_ids=[2], reference_id=1, exposure=False, contrast=True,
+        saturation=True, passes=5,
+    )  # fmt: skip
+    photo = done["photos"][0]
+    assert abs(photo["contrast_gap"]["after"]) < 0.06 < abs(photo["contrast_gap"]["before"])
+    assert abs(photo["saturation_gap"]["after"]) < 0.06
+    assert lr.get("world.photos[2].settings.Contrast2012") == pytest.approx(40, abs=8)
+    assert lr.get("world.photos[2].settings.Saturation") == pytest.approx(-30, abs=8)
+    assert "Exposure" not in photo["settings"]
+
+
 async def test_comparing_puts_the_photo_back(
     lr: LuaPlugin, eyes: None, profiles: None
 ) -> None:

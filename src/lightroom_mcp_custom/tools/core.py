@@ -216,7 +216,9 @@ async def get_photo_previews(
     return out
 
 
-async def _measured(local_ids: list[int] | None) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+async def _measured(
+    local_ids: list[int] | None, most: int = MAX_ANALYZED, size: int = 1024
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Measure photos through their previews, and list those that could not be."""
     measured: list[dict[str, Any]] = []
     failures: list[dict[str, Any]] = []
@@ -227,7 +229,7 @@ async def _measured(local_ids: list[int] | None) -> tuple[list[dict[str, Any]], 
         response = await call_on(
             "catalog.get_previews",
             waiting,
-            {"all_selected": selection, "size": 1024},
+            {"all_selected": selection, "size": size},
             PREVIEW_TIMEOUT_S,
         )
         missing += response.get("missing_ids") or []
@@ -244,7 +246,7 @@ async def _measured(local_ids: list[int] | None) -> tuple[list[dict[str, Any]], 
                 }
             )
         waiting, selection = response.get("remaining_ids") or [], False
-        if not waiting or not response["previews"] or len(measured) + len(failures) >= MAX_ANALYZED:
+        if not waiting or not response["previews"] or len(measured) + len(failures) >= most:
             break
     return measured, {"failures": failures, "missing_ids": missing, "remaining_ids": waiting}
 
@@ -331,6 +333,42 @@ async def suggest_culling(
         measured, keep_per_burst=keep_per_burst, max_gap_s=max_gap_seconds
     )
     return {"analyzed": len(measured), "burst_count": len(bursts), "bursts": bursts, **rest}
+
+
+@tool("core")
+async def find_look_alikes(
+    local_ids: list[int] | None = None, min_similarity: float = 0.9, limit: int = 50
+) -> dict[str, Any]:
+    """Find photos that look the same, whatever their file, size or date. Changes nothing.
+
+    Catches what find_duplicates cannot: an edited export brought back into the catalog,
+    a copy with another name, the same scene shot twice. Compares up to 500 photos as
+    Lightroom renders them; a strong crop or turn hides a look-alike. min_similarity goes
+    from 0.8, loose, to 1, the same picture. Show the groups to the user before removing
+    anything: best is only the sharpest.
+    """
+    if not 0.8 <= min_similarity <= 1:
+        raise ValueError("min_similarity goes from 0.8 to 1")
+    measured, rest = await _measured(local_ids, most=500, size=512)
+    groups = images.group_look_alikes(measured, min_similarity)
+    shown = []
+    for group in groups[:limit]:
+        ranked = sorted(group, key=lambda photo: images.keeper_score(photo["stats"]), reverse=True)
+        shown.append(
+            {
+                "best": ranked[0]["local_id"],
+                "photos": [
+                    {
+                        "local_id": photo["local_id"],
+                        "file_name": photo.get("file_name"),
+                        "capture_time": photo.get("capture_time"),
+                        "similarity": round(images.similarity(ranked[0]["stats"], photo["stats"]), 2),
+                    }
+                    for photo in ranked
+                ],
+            }
+        )
+    return {"analyzed": len(measured), "group_count": len(groups), "groups": shown, **rest}
 
 
 @tool("core", write=True)

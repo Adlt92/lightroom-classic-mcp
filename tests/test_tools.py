@@ -162,6 +162,25 @@ def test_culling_keeps_the_sharpest_of_each_burst() -> None:
     assert set(burst["reject_candidates"]) == {1, 3}
 
 
+def test_look_alikes_are_found_whenever_they_were_taken() -> None:
+    other = Image.linear_gradient("L").convert("RGB")
+    out = io.BytesIO()
+    other.save(out, "JPEG")
+
+    def photo(number: int, jpeg: bytes) -> dict[str, Any]:
+        return {"local_id": number, "stats": images.measure(jpeg)}
+
+    photos = [
+        photo(1, picture()),
+        photo(2, out.getvalue()),
+        photo(3, picture(blur=2)),  # the same, softer: an export brought back
+        photo(4, picture(shift=2)),
+    ]
+    (group,) = images.group_look_alikes(photos)
+    assert sorted(item["local_id"] for item in group) == [1, 3, 4]
+    assert images.group_look_alikes(photos[:2]) == []
+
+
 def tool_names(**env: str) -> set[str]:
     code = (
         "import asyncio, json; from lightroom_mcp_custom.server import mcp; "
@@ -202,3 +221,22 @@ async def test_the_result_of_a_lost_write(lr: LuaPlugin) -> None:
     found = await use("get_write_result", request_id="lost")
     assert found["state"] == "done" and found["result"]["updated"] == 1
     assert (await use("get_write_result", request_id="never"))["state"] == "unknown"
+
+
+async def test_find_look_alikes_reads_previews(
+    lr: LuaPlugin, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data = [base64.b64encode(jpeg).decode() for jpeg in (picture(), picture(shift=2))]
+    asked: list[Any] = []
+
+    async def previews(command: str, ids: Any, params: dict[str, Any], *_: Any) -> dict[str, Any]:
+        asked.append(params["size"])
+        shown = [{"local_id": n, "data": d} for n, d in zip((1, 2), data)]
+        return {"previews": shown, "remaining_ids": []}
+
+    monkeypatch.setattr(core, "call_on", previews)
+    found = await use("find_look_alikes", local_ids=[1, 2])
+    assert (found["analyzed"], found["group_count"], asked) == (2, 1, [512])
+    assert {photo["local_id"] for photo in found["groups"][0]["photos"]} == {1, 2}
+    with pytest.raises(Exception, match="0.8 to 1"):
+        await use("find_look_alikes", local_ids=[1], min_similarity=0.5)

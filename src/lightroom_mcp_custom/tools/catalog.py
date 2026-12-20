@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any, Literal
@@ -75,12 +76,50 @@ async def catalog_report(filters: dict[str, Any] | None = None) -> dict[str, Any
     }
 
 
+_MAX_SEARCHED = 300_000
+
+
+def _search(folders: list[Path], wanted: set[str]) -> dict[str, list[Path]]:
+    """Index the files of these folders whose lowercase name is wanted."""
+    found: dict[str, list[Path]] = defaultdict(list)
+    seen = 0
+    for folder in folders:
+        for directory, subfolders, names in os.walk(folder):
+            subfolders[:] = [name for name in subfolders if not name.startswith(".")]
+            for name in names:
+                seen += 1
+                if name.lower() in wanted:
+                    found[name.lower()].append(Path(directory) / name)
+            if seen > _MAX_SEARCHED:
+                return found
+    return found
+
+
+def _same_size(path: Path, size: Any) -> bool:
+    try:
+        return not size or path.stat().st_size == size
+    except OSError:
+        return False
+
+
 @tool("organize")
-async def find_missing_files(filters: dict[str, Any] | None = None, limit: int = 200) -> dict[str, Any]:
+async def find_missing_files(
+    filters: dict[str, Any] | None = None,
+    limit: int = 200,
+    search_folders: list[str] | None = None,
+) -> dict[str, Any]:
     """Find photos whose original file is not where the catalog expects it. Changes nothing.
 
-    A disk that is not plugged in is reported as a whole under offline.
+    A disk that is not plugged in is reported as a whole under offline. search_folders,
+    full paths, are searched for each missing file by its name and size: found_at says
+    where it is now, and moved_folders a whole folder that moved. Plugins cannot link a
+    photo to its new place: in Lightroom, right-click the folder and choose Find Missing
+    Folder, or click the photo's exclamation mark and Locate.
     """
+    places = [Path(text(folder, "search_folders")).expanduser() for folder in search_folders or []]
+    for place in places:
+        if not place.is_absolute() or not place.is_dir():
+            raise ValueError(f"{place} is not a folder given by its full path")
     rows = await _rows(filters=filters)
 
     def check() -> tuple[list[dict[str, Any]], dict[str, int]]:
@@ -96,16 +135,40 @@ async def find_missing_files(filters: dict[str, Any] | None = None, limit: int =
             if not folders[volume]:
                 offline[str(volume)] += 1
             else:
-                missing.append({"local_id": row["local_id"], "path": str(path)})
+                missing.append(
+                    {"local_id": row["local_id"], "path": str(path), "size": row.get("file_size")}
+                )
         return missing, dict(offline)
 
     missing, offline = await to_thread.run_sync(check)
-    return {
+    moved: dict[str, str] = {}
+    if places and missing:
+        found = await to_thread.run_sync(
+            _search, places, {Path(photo["path"]).name.lower() for photo in missing}
+        )
+        targets_by_folder: dict[str, set[str]] = defaultdict(set)
+        for photo in missing:
+            name = Path(photo["path"]).name.lower()
+            matches = [path for path in found.get(name, []) if _same_size(path, photo["size"])]
+            if len(matches) == 1:
+                photo["found_at"] = str(matches[0])
+                targets_by_folder[str(Path(photo["path"]).parent)].add(str(matches[0].parent))
+            elif matches:
+                photo["found_at"] = [str(path) for path in matches[:5]]
+        # A folder whose found files all sit in one other folder has moved there.
+        moved = {old: new.pop() for old, new in targets_by_folder.items() if len(new) == 1}
+    for photo in missing:
+        photo.pop("size", None)
+    result: dict[str, Any] = {
         "checked": len(rows),
         "missing_count": len(missing),
         "missing": missing[:limit],
         "offline": offline,
     }
+    if places:
+        result["found_count"] = sum("found_at" in photo for photo in missing)
+        result["moved_folders"] = moved
+    return result
 
 
 @tool("organize")
