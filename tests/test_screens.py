@@ -36,7 +36,9 @@ def previews(lr: LuaPlugin, monkeypatch: pytest.MonkeyPatch) -> None:
 
 async def test_the_page_is_served_as_an_app() -> None:
     (resource,) = await mcp.list_resources()
-    assert (str(resource.uri), either(resource, "mimeType")) == (screens.SCREEN, screens.MIME)
+    assert str(resource.uri) == screens.SCREEN
+    # mcp before 1.24 only takes a plain type: the server still starts.
+    assert either(resource, "mimeType") in (screens.MIME, "text/html")
     contents = list(await mcp.read_resource(screens.SCREEN))
     assert "ui/initialize" in contents[0].content
     tools = {item.name: item for item in await mcp.list_tools()}

@@ -28,10 +28,16 @@ _PAGE_ONLY = {"ui": {"resourceUri": SCREEN, "visibility": ["app"]}}
 _MAX_BOARD = 60
 
 
-@mcp.resource(SCREEN, name="Lightroom screen", mime_type=MIME)
 def screen() -> str:
     """The page that draws the culling board, the before and after slider and the check."""
     return resources.files("lightroom_mcp_custom").joinpath("screen.html").read_text("utf-8")
+
+
+try:
+    mcp.resource(SCREEN, name="Lightroom screen", mime_type=MIME)(screen)
+except ValueError:
+    # mcp before 1.24 refuses a type with a profile: the screens then stay out, the tools work.
+    mcp.resource(SCREEN, name="Lightroom screen", mime_type="text/html")(screen)
 
 
 def _flag(pick: Any) -> str:
