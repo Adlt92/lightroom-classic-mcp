@@ -6,6 +6,7 @@ from . import (
     catalog,
     core,
     develop,
+    flaws,
     jobs,
     look,
     masks,
@@ -17,6 +18,6 @@ from . import (
 )  # fmt: skip
 
 __all__ = [
-    "ai", "capture", "catalog", "core", "develop", "jobs", "look", "masks", "metadata",
+    "ai", "capture", "catalog", "core", "develop", "flaws", "jobs", "look", "masks", "metadata",
     "organize", "output", "session", "sharing",
 ]  # fmt: skip

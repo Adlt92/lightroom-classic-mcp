@@ -160,13 +160,13 @@ measurements, the main sliders and starting points, and changes nothing.
 
 ## Tools
 
-154 tools in eight sets. Choose some with `LIGHTROOM_MCP_TOOLSETS`: a shorter list costs the
+157 tools in eight sets. Choose some with `LIGHTROOM_MCP_TOOLSETS`: a shorter list costs the
 assistant less to read.
 
 | Set | What it does |
 | --- | --- |
 | `core` (always on) | Previews, reviews, search, folders, selection, photo measurements, culling suggestions, look-alike photos, undo, long work in the background |
-| `develop` | Every develop setting, crop and straighten, Upright, profiles with their strength, tone curves with ready shapes, snapshots, copying a look, Auto, reset, presets and preset files, side-by-side comparisons, matching a series in light, color, contrast and saturation, your usual values, edit sessions you can keep or take back |
+| `develop` | Every develop setting, crop and straighten, Upright with or without guides, tilted horizons and dust spots found on the image, profiles with their strength, tone curves with ready shapes, snapshots, copying a look, Auto, reset, presets and preset files, side-by-side comparisons, matching a series in light, color, contrast and saturation, your usual values, edit sessions you can keep or take back |
 | `metadata` | Stars, flags, labels, keywords and synonyms, text fields, GPS, GPX tracks, rotation, private notes |
 | `organize` | Collections, smart collections, virtual copies, import, export with your own export presets, library filters, catalog report, duplicates, missing files and where they went, smart previews, removing photos from the catalog |
 | `masks` | Gradients, brushes, color and luminance ranges, subject, sky, background, people, landscape; add, subtract, intersect; sliders, curves, precise colors; copying masks to other photos |

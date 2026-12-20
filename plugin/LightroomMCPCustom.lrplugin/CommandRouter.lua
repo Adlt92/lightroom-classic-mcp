@@ -19,6 +19,7 @@ local CatalogManage = require "CatalogManage"
 local MaskWrite = require "MaskWrite"
 local PublishActions = require "PublishActions"
 local TetherActions = require "TetherActions"
+local UprightActions = require "UprightActions"
 local WriteLog = require "WriteLog"
 
 local CommandRouter = {
@@ -128,6 +129,7 @@ write("develop.apply_settings", DevelopActions.applySettings)
 write("develop.set_param", DevelopActions.setParam)
 write("develop.auto_white_balance", DevelopActions.autoWhiteBalance)
 write("develop.auto_tone", DevelopActions.autoTone)
+write("develop.upright_guides", UprightActions.setGuides)
 write("develop.reset_current_photo", DevelopActions.resetCurrentPhoto)
 write("develop.create_snapshot", DevelopActions.createSnapshot)
 write("develop.apply_snapshot", DevelopActions.applySnapshot)

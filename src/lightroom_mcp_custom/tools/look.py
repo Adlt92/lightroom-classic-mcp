@@ -90,6 +90,42 @@ async def set_upright(
     )
 
 
+@tool("develop", write=True)
+async def set_upright_guides(
+    guides: list[list[list[float]]], local_id: int, constrain_crop: bool = True
+) -> dict[str, Any]:
+    """Straighten with two to four lines that should be straight, as Guided Upright does.
+
+    Each guide is [[x1, y1], [x2, y2]], two points from 0 to 1 on the photo as shown, crop
+    included: along a wall, a door frame, a horizon. Two upright lines straighten the
+    verticals; add two level ones for the horizontals. Pick them on a preview taken with
+    Upright and Transform off (set_upright(mode="off")), then look at the result. Opens the
+    photo in Develop, where Lightroom computes the correction, and puts the previous
+    Upright back if it does not.
+    """
+    if not 2 <= len(guides) <= 4:
+        raise ValueError("give 2 to 4 guides")
+    frame = await _frame(local_id, await _settings(local_id))
+    stored = []
+    for number, guide in enumerate(guides, start=1):
+        if len(guide) != 2 or any(
+            len(point) != 2 or not all(0 <= value <= 1 for value in point) for point in guide
+        ):
+            raise ValueError(f"guide {number} must be [[x1, y1], [x2, y2]], from 0 to 1")
+        start, end = frame.stored(*guide[0]), frame.stored(*guide[1])
+        if math.dist(start, end) < 0.02:
+            raise ValueError(f"guide {number} is too short: draw it along a longer edge")
+        stored.append([*start, *end])
+    done = await call(
+        "develop.upright_guides",
+        {"local_ids": [local_id], "guides": stored, "constrain_crop": constrain_crop},
+        LONG_TIMEOUT_S,
+    )
+    if done.get("status") == "failed":
+        raise RuntimeError(done.get("reason") or "Lightroom did not apply the guides")
+    return done
+
+
 # ── Profiles and process version ─────────────────────────────────
 
 

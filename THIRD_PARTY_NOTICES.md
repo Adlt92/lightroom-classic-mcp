@@ -4,7 +4,8 @@ Parts of the Lightroom plugin are adapted from
 [Automaat/lightroom-mcp](https://github.com/Automaat/lightroom-mcp):
 `DevelopSession.lua`, `PreviewActions.lua`, and parts of `CatalogActions.lua`,
 `CatalogManage.lua`, `DevelopActions.lua`, `EnhanceActions.lua`, `MaskWrite.lua` and
-`SearchQuery.lua`. The form of masks in `src/lightroom_mcp_custom/masks.py` also follows it.
+`SearchQuery.lua`. How Lightroom stores Upright guides, in `UprightActions.lua`, and the
+Windows path fix in `ActionUtils.lua` come from it too. The form of masks in `src/lightroom_mcp_custom/masks.py` also follows it.
 
 ```text
 MIT License

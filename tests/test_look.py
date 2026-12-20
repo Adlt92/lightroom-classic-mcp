@@ -233,3 +233,40 @@ def test_tone_is_in_stops() -> None:
     dark, light = matching.tone(plain((60, 60, 60))), matching.tone(plain((84, 84, 84)))
     assert light.light - dark.light == pytest.approx(1, abs=0.08)
     assert matching.tone(plain((120, 100, 80))).warmth > 0.5
+
+
+UPRIGHT_KEYS = (
+    "PerspectiveUpright = 0, UprightFourSegmentsCount = 0, UprightTransform_5 = '', "
+    "UprightFourSegments_0 = '', UprightFourSegments_1 = '', UprightFourSegments_2 = '', "
+    "UprightFourSegments_3 = '', PerspectiveVertical = 12, CropConstrainToWarp = 0"
+)
+
+
+async def test_upright_guides(lr: LuaPlugin) -> None:
+    lr.run(f"for k, v in pairs({{ {UPRIGHT_KEYS} }}) do world.photos[1].settings[k] = v end")
+    lr.run("world.photos[1].settings.orientation = 'BC'")
+    guides = [[[0.1, 0.1], [0.1, 0.9]], [[0.9, 0.1], [0.9, 0.9]]]
+    done = await use("set_upright_guides", guides=guides, local_id=1)
+    assert done["status"] == "applied" and done["guide_count"] == 2
+    settings = dict(lr.get("world.photos[1].settings").items())
+    assert settings["PerspectiveUpright"] == 5 and settings["UprightFourSegmentsCount"] == 2
+    # Turned a quarter: a line of the picture as shown runs across the stored file.
+    first = [float(value) for value in settings["UprightFourSegments_0"].split(",")]
+    assert first == pytest.approx([0.1, 0.9, 0.9, 0.9])
+    assert settings["UprightTransform_5"].startswith("matrix of")
+    assert settings["CropConstrainToWarp"] == 1
+    again = await use("set_upright_guides", guides=guides, local_id=1)
+    assert again["status"] == "unchanged"
+
+
+async def test_upright_guides_put_back_what_was_there(lr: LuaPlugin) -> None:
+    lr.run(f"for k, v in pairs({{ {UPRIGHT_KEYS} }}) do world.photos[1].settings[k] = v end")
+    lr.run("world.photos[1].settings.PerspectiveUpright = 3; world.noUprightCompute = true")
+    guides = [[[0.1, 0.1], [0.1, 0.9]], [[0.9, 0.1], [0.9, 0.9]]]
+    with pytest.raises(Exception, match="put back"):
+        await use("set_upright_guides", guides=guides, local_id=1)
+    assert lr.get("world.photos[1].settings.PerspectiveUpright") == 3
+    assert lr.get("world.photos[1].settings.UprightFourSegmentsCount") == 0
+    assert lr.get("world.photos[1].settings.PerspectiveVertical") == 12
+    with pytest.raises(Exception, match="too short"):
+        await use("set_upright_guides", guides=[[[0.1, 0.1], [0.1, 0.11]]] * 2, local_id=1)

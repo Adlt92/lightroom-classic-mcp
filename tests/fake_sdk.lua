@@ -358,7 +358,17 @@ function controller.invertMask(id)
         if m.ID == id then for _, t in ipairs(m.Tools) do t.Inverted = not t.Inverted end end
     end
 end
-function controller.setValue(name, value) if name ~= world.stubborn then world.values[name] = value end end
+function controller.setValue(name, value)
+    if name == world.stubborn then return end
+    world.values[name] = value
+    -- Guided Upright: Lightroom computes the correction from the guides of the active photo.
+    local photo = world.active
+    if name == "PerspectiveUpright" and value == 5 and photo and not world.noUprightCompute
+        and (photo.settings.UprightFourSegmentsCount or 0) >= 2 then
+        photo.settings.UprightTransform_5 = "matrix of " .. photo.settings.UprightFourSegments_0
+        photo.settings.PerspectiveVertical = 0
+    end
+end
 function controller.getValue(name) return world.values[name] or 0 end
 function controller.detectDistractingPeople()
     assert(world.feature == "distractingPeopleRemoval", "only when Remove-tool is opened in Develop module")
