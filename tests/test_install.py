@@ -102,6 +102,7 @@ def test_one_version_everywhere() -> None:
         assert json.loads(read(manifest))["version"] == version
     assert json.loads(read(".claude-plugin/marketplace.json"))["plugins"][0]["version"] == version
     assert f"@v{version}" in read(".mcp.json")
+    assert f'version: "{version}"' in read("src/lightroom_mcp_custom/screen.html")
     for doc in ("README.md", "docs/CLIENT_SETUP.md"):
         assert set(re.findall(r"lightroom-classic-mcp@v([\d.]+)", read(doc))) == {version}
     entry = json.loads(read("server.json"))

@@ -55,6 +55,9 @@ package-dir = {"" = "src"}
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+lightroom_mcp_custom = ["screen.html"]
+
 # The Lightroom plugin travels with the package, so that an installation without a clone
 # (uvx, pipx) can still place it.
 [tool.setuptools.data-files]

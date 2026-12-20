@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lightroom Classic</title>
+<style>
+  :root {
+    --bg: #ffffff; --fg: #1d1d1f; --muted: #6e6e73; --line: #d9d9de; --card: #f5f5f7;
+    --accent: #2f6fde; --good: #1f8a4c; --bad: #c4372c; --warn: #b26b00;
+  }
+  :root[data-theme="dark"] {
+    --bg: #1c1c1e; --fg: #f2f2f7; --muted: #a1a1a6; --line: #3a3a3c; --card: #2c2c2e;
+    --accent: #6ea0ff; --good: #4cc27e; --bad: #ff6b5e; --warn: #f0a640;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 12px; background: var(--bg); color: var(--fg);
+         font: 14px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+  header { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; flex-wrap: wrap; }
+  header h1 { font-size: 15px; margin: 0; font-weight: 600; }
+  header .note { color: var(--muted); flex: 1; min-width: 160px; }
+  button { font: inherit; border: 1px solid var(--line); background: var(--card); color: var(--fg);
+           border-radius: 6px; padding: 5px 10px; cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button:disabled { opacity: .5; cursor: default; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; }
+  .card { background: var(--card); border: 2px solid transparent; border-radius: 8px; overflow: hidden;
+          outline: none; }
+  .card:focus { border-color: var(--accent); }
+  .card.picked { border-color: var(--good); }
+  .card.rejected { opacity: .45; }
+  .thumb { aspect-ratio: 3 / 2; background: var(--line) center / contain no-repeat; }
+  .meta { padding: 6px 8px; display: grid; gap: 4px; }
+  .name { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row { display: flex; align-items: center; justify-content: space-between; gap: 4px; }
+  .stars button, .flags button { border: none; background: none; padding: 0 1px; font-size: 16px; color: var(--muted); }
+  .stars button.on { color: #e8a800; }
+  .flags button.on.pick { color: var(--good); }
+  .flags button.on.reject { color: var(--bad); }
+  .tag { font-size: 11px; border-radius: 4px; padding: 1px 5px; background: var(--line); }
+  .tag.keep { background: var(--good); color: #fff; }
+  .problems { font-size: 12px; color: var(--warn); margin: 0; padding-left: 16px; }
+  .fine { font-size: 12px; color: var(--good); }
+  .compare { position: relative; width: 100%; max-width: 1100px; margin: auto; user-select: none; }
+  .compare img { display: block; width: 100%; border-radius: 6px; }
+  .compare .before { position: absolute; inset: 0; overflow: hidden; }
+  .compare .before img { width: auto; height: 100%; max-width: none; }
+  .compare .bar { position: absolute; top: 0; bottom: 0; width: 2px; background: #fff; box-shadow: 0 0 4px #0008; }
+  .compare .label { position: absolute; top: 8px; font-size: 12px; padding: 2px 6px; border-radius: 4px;
+                    background: #000a; color: #fff; }
+  input[type=range] { width: 100%; margin-top: 8px; }
+  .status { color: var(--muted); }
+  .error { color: var(--bad); }
+</style>
+</head>
+<body>
+<header><h1 id="title">Lightroom Classic</h1><span class="note" id="note">Waiting for the photos…</span><span id="actions"></span></header>
+<main id="main"></main>
+<script>
+"use strict";
+const pending = new Map();
+let nextId = 1;
+
+function send(message) { window.parent.postMessage({ jsonrpc: "2.0", ...message }, "*"); }
+function request(method, params) {
+  const id = nextId++;
+  send({ id, method, params });
+  return new Promise((resolve, reject) => pending.set(id, { resolve, reject }));
+}
+function notify(method, params) { send({ method, params }); }
+
+async function callTool(name, args) {
+  const result = await request("tools/call", { name, arguments: args });
+  if (result.isError) {
+    const text = (result.content || []).map((c) => c.text || "").join(" ");
+    throw new Error(text || name + " failed");
+  }
+  return result.structuredContent || JSON.parse((result.content || [])[0]?.text || "{}");
+}
+
+window.addEventListener("message", (event) => {
+  const message = event.data;
+  if (!message || message.jsonrpc !== "2.0") return;
+  if (message.id !== undefined && pending.has(message.id) && !message.method) {
+    const { resolve, reject } = pending.get(message.id);
+    pending.delete(message.id);
+    message.error ? reject(new Error(message.error.message)) : resolve(message.result);
+    return;
+  }
+  if (message.method === "ui/notifications/tool-result") {
+    const data = message.params.structuredContent;
+    if (message.params.isError || !data) {
+      setNote((message.params.content || []).map((c) => c.text).join(" ") || "Nothing to show.", true);
+    } else {
+      draw(data);
+    }
+  } else if (message.method === "ui/notifications/host-context-changed") {
+    applyContext(message.params);
+  } else if (message.method === "ui/resource-teardown") {
+    send({ id: message.id, result: {} });
+  }
+});
+
+function applyContext(context) {
+  if (context && context.theme) document.documentElement.dataset.theme = context.theme;
+}
+
+function setNote(text, error) {
+  const note = document.getElementById("note");
+  note.textContent = text;
+  note.className = "note" + (error ? " error" : "");
+}
+
+function element(tag, props, ...children) {
+  const node = document.createElement(tag);
+  Object.assign(node, props || {});
+  for (const child of children) node.append(child);
+  return node;
+}
+
+async function loadPictures(ids, size, before) {
+  const pictures = {};
+  for (let start = 0; start < ids.length; start += 12) {
+    const part = ids.slice(start, start + 12);
+    const found = await callTool("get_screen_pictures", { local_ids: part, size, before: !!before });
+    Object.assign(pictures, found.pictures);
+  }
+  return pictures;
+}
+
+function draw(data) {
+  if (data.screen === "culling") return drawBoard(data);
+  if (data.screen === "compare") return drawCompare(data);
+  if (data.screen === "check") return drawCheck(data);
+}
+
+// ── Culling board ────────────────────────────────────────────────
+
+function drawBoard(data) {
+  document.getElementById("title").textContent = "Culling board";
+  const main = document.getElementById("main");
+  const actions = document.getElementById("actions");
+  const changed = new Map();
+  const state = new Map(data.photos.map((p) => [p.local_id, { rating: p.rating, flag: p.flag }]));
+  const save = element("button", { className: "primary", textContent: "Save to Lightroom", disabled: true });
+  actions.replaceChildren(save);
+  if (data.read_only) {
+    save.title = "The server runs in read-only mode";
+  }
+  setNote("Click the stars and flags, or use 0–5, P, X and U on a selected photo. Nothing is written before Save.");
+
+  const grid = element("div", { className: "grid" });
+  const cards = new Map();
+  for (const photo of data.photos) {
+    const card = element("div", { className: "card", tabIndex: 0 });
+    const thumb = element("div", { className: "thumb" });
+    const stars = element("span", { className: "stars" });
+    const flags = element("span", { className: "flags" });
+    for (let n = 1; n <= 5; n++) {
+      stars.append(element("button", { textContent: "★", title: n + " stars", onclick: () => set(photo.local_id, { rating: state.get(photo.local_id).rating === n ? 0 : n }) }));
+    }
+    flags.append(
+      element("button", { className: "pick", textContent: "⚑", title: "Pick (P)", onclick: () => toggle(photo.local_id, "picked") }),
+      element("button", { className: "reject", textContent: "✕", title: "Reject (X)", onclick: () => toggle(photo.local_id, "rejected") }),
+    );
+    const tags = element("span");
+    if (photo.burst) tags.append(element("span", { className: "tag" + (photo.suggested_keep ? " keep" : ""), textContent: photo.suggested_keep ? "keep · burst " + photo.burst : "burst " + photo.burst }));
+    card.append(thumb, element("div", { className: "meta" },
+      element("div", { className: "name", textContent: photo.file_name || "#" + photo.local_id }),
+      element("div", { className: "row" }, stars, flags), tags));
+    card.addEventListener("keydown", (event) => {
+      const key = event.key.toLowerCase();
+      if (key >= "0" && key <= "5") set(photo.local_id, { rating: Number(key) });
+      else if (key === "p") set(photo.local_id, { flag: "picked" });
+      else if (key === "x") set(photo.local_id, { flag: "rejected" });
+      else if (key === "u") set(photo.local_id, { flag: "none" });
+      else if (key === "arrowright") card.nextSibling?.focus();
+      else if (key === "arrowleft") card.previousSibling?.focus();
+      else return;
+      event.preventDefault();
+    });
+    cards.set(photo.local_id, { card, thumb, stars, flags });
+    grid.append(card);
+  }
+  main.replaceChildren(grid);
+  data.photos.forEach((p) => paint(p.local_id));
+
+  function toggle(id, flag) { set(id, { flag: state.get(id).flag === flag ? "none" : flag }); }
+  function set(id, values) {
+    Object.assign(state.get(id), values);
+    const was = data.photos.find((p) => p.local_id === id);
+    const now = state.get(id);
+    const diff = {};
+    if (now.rating !== was.rating) diff.rating = now.rating;
+    if (now.flag !== was.flag) diff.flag = now.flag;
+    Object.keys(diff).length ? changed.set(id, diff) : changed.delete(id);
+    save.disabled = data.read_only || changed.size === 0;
+    save.textContent = changed.size ? "Save " + changed.size + " to Lightroom" : "Save to Lightroom";
+    paint(id);
+  }
+  function paint(id) {
+    const { card, stars, flags } = cards.get(id);
+    const now = state.get(id);
+    card.classList.toggle("picked", now.flag === "picked");
+    card.classList.toggle("rejected", now.flag === "rejected");
+    [...stars.children].forEach((b, i) => b.classList.toggle("on", i < now.rating));
+    flags.children[0].classList.toggle("on", now.flag === "picked");
+    flags.children[1].classList.toggle("on", now.flag === "rejected");
+  }
+  save.onclick = async () => {
+    save.disabled = true;
+    try {
+      const choices = [...changed].map(([local_id, diff]) => ({ local_id, ...diff }));
+      const done = await callTool("save_culling_choices", { choices });
+      for (const [id, diff] of changed) Object.assign(data.photos.find((p) => p.local_id === id), diff);
+      changed.clear();
+      save.textContent = "Save to Lightroom";
+      setNote("Saved " + done.saved + " photos in Lightroom.");
+      const summary = data.photos.map((p) => p.local_id + ": " + p.rating + "★ " + p.flag).join(", ");
+      request("ui/update-model-context", { content: [{ type: "text", text: "The user saved these choices from the culling board: " + summary }] }).catch(() => {});
+    } catch (error) {
+      setNote(error.message, true);
+      save.disabled = false;
+    }
+  };
+  loadPictures(data.photos.map((p) => p.local_id), 360).then((pictures) => {
+    for (const [id, url] of Object.entries(pictures)) {
+      const entry = cards.get(Number(id));
+      if (entry) entry.thumb.style.backgroundImage = "url(" + url + ")";
+    }
+  }).catch((error) => setNote(error.message, true));
+}
+
+// ── Before and after ─────────────────────────────────────────────
+
+async function drawCompare(data) {
+  document.getElementById("title").textContent = "Before and after";
+  document.getElementById("actions").replaceChildren();
+  setNote(data.changed.length ? "Changed: " + data.changed.join(", ") : "Nothing changed yet.");
+  const main = document.getElementById("main");
+  main.replaceChildren(element("p", { className: "status", textContent: "Loading the pictures…" }));
+  try {
+    const [before, now] = await Promise.all([
+      loadPictures([data.local_id], 1400, true),
+      loadPictures([data.local_id], 1400, false),
+    ]);
+    const id = String(data.local_id);
+    const after = element("img", { src: now[id], alt: "Now" });
+    const earlier = element("img", { src: before[id], alt: "Before" });
+    const cover = element("div", { className: "before" }, earlier);
+    const bar = element("div", { className: "bar" });
+    const box = element("div", { className: "compare" }, after, cover, bar,
+      element("span", { className: "label", textContent: "Before", style: "left:8px" }),
+      element("span", { className: "label", textContent: "Now", style: "right:8px" }));
+    const slider = element("input", { type: "range", min: 0, max: 100, value: 50 });
+    const place = () => {
+      cover.style.width = slider.value + "%";
+      bar.style.left = slider.value + "%";
+      earlier.style.width = box.clientWidth + "px";
+      earlier.style.height = "auto";
+    };
+    slider.oninput = place;
+    after.onload = place;
+    new ResizeObserver(place).observe(box);
+    main.replaceChildren(box, slider);
+  } catch (error) {
+    setNote(error.message, true);
+  }
+}
+
+// ── Check of a series ────────────────────────────────────────────
+
+function drawCheck(data) {
+  document.getElementById("title").textContent = "Series check";
+  document.getElementById("actions").replaceChildren();
+  setNote(data.flagged ? data.flagged + " of " + data.checked + " photos need a look." : "All " + data.checked + " photos look consistent.");
+  const grid = element("div", { className: "grid" });
+  const thumbs = new Map();
+  const ordered = [...data.photos].sort((a, b) => b.problems.length - a.problems.length);
+  for (const photo of ordered) {
+    const thumb = element("div", { className: "thumb" });
+    const list = photo.problems.length
+      ? element("ul", { className: "problems" }, ...photo.problems.map((p) => element("li", { textContent: p })))
+      : element("span", { className: "fine", textContent: "fine" });
+    grid.append(element("div", { className: "card" }, thumb, element("div", { className: "meta" },
+      element("div", { className: "name", textContent: photo.file_name || "#" + photo.local_id }), list)));
+    thumbs.set(photo.local_id, thumb);
+  }
+  document.getElementById("main").replaceChildren(grid);
+  loadPictures(ordered.map((p) => p.local_id), 360).then((pictures) => {
+    for (const [id, url] of Object.entries(pictures)) {
+      const thumb = thumbs.get(Number(id));
+      if (thumb) thumb.style.backgroundImage = "url(" + url + ")";
+    }
+  }).catch((error) => setNote(error.message, true));
+}
+
+// ── Start ────────────────────────────────────────────────────────
+
+new ResizeObserver(() => {
+  notify("ui/notifications/size-changed", { width: document.documentElement.scrollWidth, height: document.documentElement.scrollHeight });
+}).observe(document.body);
+
+request("ui/initialize", {
+  protocolVersion: "2026-01-26",
+  appInfo: { name: "lightroom-classic-mcp", version: "0.8.0" },
+  appCapabilities: {},
+}).then((result) => {
+  applyContext(result && result.hostContext);
+  notify("ui/notifications/initialized", {});
+}).catch((error) => setNote("This assistant could not start the screen: " + error.message, true));
+</script>
+</body>
+</html>

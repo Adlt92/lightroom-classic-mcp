@@ -185,7 +185,7 @@ measurements, the main sliders and starting points, and changes nothing.
 
 ## Tools
 
-157 tools in eight sets. Choose some with `LIGHTROOM_MCP_TOOLSETS`: a shorter list costs the
+162 tools in eight sets. Choose some with `LIGHTROOM_MCP_TOOLSETS`: a shorter list costs the
 assistant less to read.
 
 | Set | What it does |
@@ -242,6 +242,20 @@ Contact sheets, prints and books can be converted to the ICC profile of a printe
 `create_lightroom_preset` makes a preset that works at once, but Lightroom does not show it in
 its Presets panel. `create_preset_file` makes one that the panel shows after a restart, and that
 you can share.
+
+### Screens In The Conversation
+
+In assistants that show MCP Apps, such as Claude, three tools open a screen in the conversation:
+
+- `show_culling_board`: the photos as a board, bursts grouped with the sharpest one marked. Set
+  stars and flags with the mouse or the keys 0–5, P, X, U, and press Save: nothing is written before
+- `show_before_after`: a photo of the edit session before and now, with a slider between the two
+- `show_batch_check`: a series before export, with the photos darker or brighter than the others,
+  clipped or soft
+
+Elsewhere they return the same data as a list. `tests/screen_host.html` plays the assistant, to
+try the screens in a browser: `python3 -m http.server` in the repository, then open
+`/tests/screen_host.html?screen=culling`.
 
 ### Long Work
 

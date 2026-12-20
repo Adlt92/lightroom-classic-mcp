@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Screen host for tests</title>
+<style>body{margin:0;font:13px sans-serif} iframe{width:100%;height:640px;border:0} #log{white-space:pre;padding:6px;background:#eee;max-height:140px;overflow:auto}</style>
+</head>
+<body>
+<!-- Plays the assistant for screen.html, with made-up photos: open it with ?screen=culling,
+     compare or check, and ?theme=dark. Nothing here talks to Lightroom. -->
+<iframe id="app" src="../src/lightroom_mcp_custom/screen.html"></iframe>
+<div id="log"></div>
+<script>
+const query = new URLSearchParams(location.search);
+const kind = query.get("screen") || "culling";
+const frame = document.getElementById("app");
+const log = (text) => { document.getElementById("log").textContent += text + "\n"; };
+window.calls = [];
+
+function picture(id, label) {
+  const canvas = document.createElement("canvas");
+  canvas.width = 360; canvas.height = 240;
+  const g = canvas.getContext("2d");
+  g.fillStyle = `hsl(${id * 47 % 360} 45% ${label === "before" ? 30 : 55}%)`;
+  g.fillRect(0, 0, 360, 240);
+  g.fillStyle = "#fff"; g.font = "28px sans-serif";
+  g.fillText((label || "photo") + " " + id, 20, 130);
+  return canvas.toDataURL("image/jpeg");
+}
+
+const samples = {
+  culling: { screen: "culling", read_only: false, photos: [1, 2, 3, 4, 5].map((n) => ({
+    local_id: n, file_name: `IMG_00${n}.dng`, rating: n === 3 ? 2 : 0, flag: "none",
+    burst: n <= 2 ? 1 : null, suggested_keep: n === 1, sharpness: 10 - n })) },
+  compare: { screen: "compare", local_id: 7, changed: ["Exposure2012", "Shadows2012"] },
+  check: { screen: "check", checked: 3, flagged: 1, photos: [
+    { local_id: 1, file_name: "a.jpg", problems: [] },
+    { local_id: 2, file_name: "b.jpg", problems: ["darker than the others", "3.2 % of shadows clipped"] },
+    { local_id: 3, file_name: "c.jpg", problems: [] } ] },
+};
+
+function reply(id, result) { frame.contentWindow.postMessage({ jsonrpc: "2.0", id, result }, "*"); }
+function tell(method, params) { frame.contentWindow.postMessage({ jsonrpc: "2.0", method, params }, "*"); }
+
+window.addEventListener("message", (event) => {
+  const m = event.data;
+  if (!m || m.jsonrpc !== "2.0" || event.source !== frame.contentWindow) return;
+  log("app → " + m.method);
+  if (m.method === "ui/initialize") {
+    reply(m.id, { protocolVersion: "2026-01-26", hostInfo: { name: "test host", version: "1" },
+      hostCapabilities: { serverTools: {} }, hostContext: { theme: query.get("theme") || "light" } });
+  } else if (m.method === "ui/notifications/initialized") {
+    tell("ui/notifications/tool-input", { arguments: {} });
+    tell("ui/notifications/tool-result", { content: [], structuredContent: samples[kind] });
+  } else if (m.method === "tools/call") {
+    window.calls.push(m.params);
+    const args = m.params.arguments;
+    let data = {};
+    if (m.params.name === "get_screen_pictures") {
+      data = { pictures: Object.fromEntries(args.local_ids.map((id) => [String(id), picture(id, args.before ? "before" : "now")])) };
+    } else if (m.params.name === "save_culling_choices") {
+      data = { saved: args.choices.length, changes: args.choices.length };
+    }
+    reply(m.id, { content: [{ type: "text", text: JSON.stringify(data) }], structuredContent: data });
+  } else if (m.id !== undefined) {
+    reply(m.id, {});
+  }
+});
+</script>
+</body>
+</html>
