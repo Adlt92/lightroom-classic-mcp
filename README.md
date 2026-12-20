@@ -412,7 +412,7 @@ local Lightroom setup:
 - it updates the plugin when it changed, unless you opt out
 - it starts even when Lightroom is closed, and connects on the first tool call
 - it reconnects after Lightroom or the plugin restarts
-- it never sends a write twice: when the reply to a write is lost, the tool says the outcome is unknown
+- it never sends a write twice: when the reply to a write is lost, `get_write_result` tells later how it ended
 
 ## Configuration
 

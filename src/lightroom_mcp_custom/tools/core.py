@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 import mimetypes
 import os
+import time
 import unicodedata
 from pathlib import Path
 from typing import Any, Literal
@@ -341,6 +343,21 @@ async def undo() -> dict[str, Any]:
 async def redo() -> dict[str, Any]:
     """Redo the last undone action in Lightroom."""
     return await call("system.redo")
+
+
+@tool("core")
+async def get_write_result(request_id: str, wait_seconds: float = 0) -> dict[str, Any]:
+    """Say how a change ended when its reply was lost: running, done, failed or unknown.
+
+    request_id comes from the error that said the outcome was unknown. wait_seconds, up to
+    50, waits for a change that is still running. Lightroom keeps this for 15 minutes.
+    """
+    deadline = time.monotonic() + min(max(wait_seconds, 0), 50)
+    while True:
+        found = await call("system.write_result", {"request_id": text(request_id, "request_id")})
+        if found["state"] != "running" or time.monotonic() >= deadline:
+            return found
+        await asyncio.sleep(1)
 
 
 @tool("core")

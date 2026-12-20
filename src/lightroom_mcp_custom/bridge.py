@@ -57,6 +57,7 @@ READ_COMMANDS = frozenset(
         "metadata.get_notes",
         "publish.list",
         "tether.status",
+        "system.write_result",
         "ai.list_spots",
     }
 )
@@ -121,6 +122,8 @@ class _NotExecutedError(BridgeError):
 
 class _ReplyLostError(BridgeError):
     """The command was sent, but the reply timed out or the socket closed."""
+
+    request_id: str | None = None
 
 
 @dataclass
@@ -221,8 +224,9 @@ class AsyncLightroomBridge:
                 if command not in READ_COMMANDS:
                     raise BridgeOutcomeUnknownError(
                         f"{command}: no reply from Lightroom ({exc}). The change may or may not "
-                        "have been applied, so it was not sent again. Read the current state "
-                        "before retrying, and check Lightroom for an open dialog."
+                        "have been applied, so it was not sent again. get_write_result with "
+                        f'request_id="{exc.request_id}" says how it ended, once Lightroom has '
+                        "finished. Check Lightroom for an open dialog."
                     ) from exc
                 last_error = exc
 
@@ -267,6 +271,9 @@ class AsyncLightroomBridge:
             except OSError as exc:
                 await self._drop(conn, str(exc))
                 raise _ReplyLostError(str(exc)) from exc
+        except _ReplyLostError as exc:
+            exc.request_id = request_id
+            raise
         finally:
             conn.pending.pop(request_id, None)
             conn.last_used = time.monotonic()

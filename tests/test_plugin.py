@@ -583,3 +583,17 @@ def test_masks_lightroom_forgot_to_list_are_read_again(lr: LuaPlugin) -> None:
     lr.call("masks.create_ai_mask", {"mask_type": "sky"})
     lr.run("world.photos[1].settings.MaskGroupBasedCorrections = { {} }; world.masksHidden = true")
     assert lr.call("masks.list")["count"] == 1
+
+
+def test_the_outcome_of_a_write_is_kept() -> None:
+    lr = LuaPlugin(photos=1)
+    lr.select(1)
+    assert lr.call("system.write_result", {"request_id": "w1"})["state"] == "unknown"
+    lr.raw("metadata.set_rating", {"rating": 3}, id="w1")
+    found = lr.call("system.write_result", {"request_id": "w1"})
+    assert (found["state"], found["command"]) == ("done", "metadata.set_rating")
+    lr.raw("metadata.set_rating", {"rating": 9}, id="w2")
+    assert lr.call("system.write_result", {"request_id": "w2"})["state"] == "failed"
+    # Reads are not kept.
+    lr.raw("system.status", id="r1")
+    assert lr.call("system.write_result", {"request_id": "r1"})["state"] == "unknown"

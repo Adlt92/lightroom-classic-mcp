@@ -93,7 +93,7 @@ how far it is, and cancel_job stops it. Tell the user, and do something else mea
 - Ask the user before any call that needs confirm=true, and before remove_distracting_people
   with apply=true: it can use their Adobe generative credits.
 - suggest_culling only proposes. Let the user agree before writing ratings or flags.
-- When a write reports that its outcome is unknown, read the state before trying again.
+- When a write reports that its outcome is unknown, get_write_result tells how it ended. Never send it again blindly.
 - AI tools, point colors and Auto open the photo in Develop, so the user sees Lightroom move.
 """
 

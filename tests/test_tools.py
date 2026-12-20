@@ -194,3 +194,11 @@ async def test_misspelled_argument_is_refused() -> None:
 async def test_misspelled_batch_key_is_refused() -> None:
     with pytest.raises(ValueError, match="photo_ids"):
         develop.resolve_batch_operation({"settings": {"Glow": 1}, "photo_ids": [1]})
+
+
+async def test_the_result_of_a_lost_write(lr: LuaPlugin) -> None:
+    lr.select(1)
+    lr.raw("metadata.set_rating", {"rating": 4}, id="lost")
+    found = await use("get_write_result", request_id="lost")
+    assert found["state"] == "done" and found["result"]["updated"] == 1
+    assert (await use("get_write_result", request_id="never"))["state"] == "unknown"

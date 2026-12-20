@@ -19,6 +19,7 @@ local CatalogManage = require "CatalogManage"
 local MaskWrite = require "MaskWrite"
 local PublishActions = require "PublishActions"
 local TetherActions = require "TetherActions"
+local WriteLog = require "WriteLog"
 
 local CommandRouter = {
     handlers = {},
@@ -191,6 +192,7 @@ write("publish.create_collection", PublishActions.createCollection)
 write("publish.add_photos", PublishActions.addPhotos)
 write("publish.publish_now", PublishActions.publishNow)
 
+read("system.write_result", WriteLog.result)
 read("tether.status", TetherActions.status)
 write("tether.start", TetherActions.start)
 write("tether.capture", TetherActions.capture)
@@ -266,22 +268,22 @@ function CommandRouter.dispatch(request)
     end
 
     Logger.debug("Dispatching command: " .. command)
+    local logged = CommandRouter.writes[command]
+    if logged then WriteLog.start(requestId, command) end
     local ok, result = LrTasks.pcall(function()
         waitForPhotos(command, params)
         return handler(params)
     end)
 
-    if not ok then
+    local reply
+    if ok then
+        reply = { id = requestId, success = true, catalog = ActionUtils.catalogPath(), result = result }
+    else
         Logger.error("Command failed: " .. command .. " -> " .. tostring(result))
-        return failure(requestId, "COMMAND_FAILED", tostring(result))
+        reply = failure(requestId, "COMMAND_FAILED", tostring(result))
     end
-
-    return {
-        id = requestId,
-        success = true,
-        catalog = ActionUtils.catalogPath(),
-        result = result,
-    }
+    if logged then WriteLog.finish(requestId, reply) end
+    return reply
 end
 
 return CommandRouter

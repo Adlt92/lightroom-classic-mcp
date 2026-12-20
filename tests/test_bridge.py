@@ -62,9 +62,10 @@ async def test_unreachable_plugin_fails_within_the_deadline(tmp_path, content):
 async def test_write_without_reply_is_never_replayed(tmp_path):
     async with FakePlugin(tmp_path / "ports.json", lambda _: NO_REPLY) as plugin:
         bridge = make_bridge(plugin.port_file)
-        with pytest.raises(BridgeOutcomeUnknownError, match="not sent again"):
+        with pytest.raises(BridgeOutcomeUnknownError, match="not sent again") as error:
             await bridge.send_command("metadata.rotate_left")
         assert plugin.commands == ["metadata.rotate_left"]
+        assert f'request_id="{plugin.requests[0]["id"]}"' in str(error.value)
         await bridge.close()
 
 
