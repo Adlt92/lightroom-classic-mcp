@@ -444,7 +444,7 @@ end
 world.sdk = {
     LrApplication = {
         activeCatalog = function() return catalog end,
-        versionTable = function() return { major = 16, minor = 0, revision = 1 } end,
+        versionTable = function() return world.version or { major = 16, minor = 0, revision = 1 } end,
         metadataPresets = function() return { Studio = "META1" } end,
         developPresetByUuid = function(uuid)
             if uuid == "P1" then return { getName = function() return "Preset" end } end

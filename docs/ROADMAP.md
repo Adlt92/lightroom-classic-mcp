@@ -1,7 +1,8 @@
 # Roadmap
 
 The aim is to cover the current version of Lightroom Classic as far as a plugin can, without
-giving up safety. This page works like a kanban board: each item sits in one column and moves up.
+giving up safety. This page works like a kanban board, also shown on
+[GitHub](https://github.com/users/Adlt92/projects/1): each item sits in one column and moves up.
 
 | Column | Meaning |
 | --- | --- |
@@ -75,16 +76,25 @@ Lightroom, so it is left out on purpose.
 - Matching more than light and balance: contrast, saturation, colors of the shadows and highlights (**Own**)
 - A separate book cover with its spine, as printing companies ask (**Own**)
 - Sharpening for print in the files this server makes (**Own**)
+- Guided Upright with lines given by the assistant. Automaat/lightroom-mcp found how: write the lines, then let Develop compute (**Format**)
+- Finding dust and tilted horizons, marked on the image, without changing anything (**Own**)
+- Recovering the result of a write whose reply was lost, instead of only refusing to send it again
+- Windows: import paths, and process versions shown in another language (fixed in Automaat/lightroom-mcp 0.29)
+- Interactive screens in Claude (MCP Apps): a culling board, a before and after slider, a batch to check before it is applied
 
 ## Ideas
 
 - Offering the plugins to the directories of Claude Code and Codex
 - Jobs that go on after the assistant is closed (**Own**)
 - Masks of one chosen person, or of one object. The stored format points at them by place (**Format**)
-- Finding dust and proposing spots (**Own**)
-- Guided Upright with lines given by the assistant (**Format**)
 - Choosing the subject that counts when matching, such as skin (**Own**)
 - Place names from GPS
 - Keyword sets: no function was found for them so far
 - Templates for Lightroom's Print and Slideshow modules, written as files (**Format**)
 - Videos cut on the beat of the music (**Own**)
+- Visual search with an AI model on the computer: "find the sunsets" (**Own**)
+- Ranking the sharpness of bursts with that model (**Own**)
+- Guided workflows: proofs for a client with their favorites, quality checks of exports with ExifTool
+- Measurements in a named region of an image (**Own**)
+- A catalog audit, page by page (**Own**)
+- A link with Immich (**Own**)

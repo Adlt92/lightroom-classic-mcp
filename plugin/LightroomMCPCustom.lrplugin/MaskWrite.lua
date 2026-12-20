@@ -14,8 +14,10 @@ local fail = ActionUtils.fail
 local waitFor = DevelopSession.waitFor
 
 local KEY = "MaskGroupBasedCorrections"
-local FIRST_MAJOR = 15
-local LAST_TESTED_MAJOR = 16
+-- The versions where writing masks was checked on a throwaway catalog. Adobe does not document
+-- the format, and a later version may store masks another way.
+local FIRST_TESTED = { 15, 0 }
+local LAST_TESTED = { 16, 0 }
 local TESTED_PROCESS = { ["15.4"] = true }
 local READ_BACK_SECONDS = 4
 -- Busy with other photos, Lightroom has taken twelve seconds to give a new mask its ID.
@@ -41,10 +43,12 @@ end
 
 local function checkVersions(process)
     local version = LrApplication.versionTable()
-    local major = version.major or 0
-    if major < FIRST_MAJOR or major > LAST_TESTED_MAJOR then
-        fail("Masks can only be written in Lightroom Classic " .. FIRST_MAJOR .. " and " .. LAST_TESTED_MAJOR
-            .. ", where this was tested. This is version " .. major .. ". Nothing was changed.")
+    local number = (version.major or 0) * 100 + (version.minor or 0)
+    if number < FIRST_TESTED[1] * 100 + FIRST_TESTED[2] or number > LAST_TESTED[1] * 100 + LAST_TESTED[2] then
+        fail("Masks are only written in Lightroom Classic " .. table.concat(FIRST_TESTED, ".") .. " to "
+            .. table.concat(LAST_TESTED, ".") .. ", where this plugin was tested. This is version "
+            .. tostring(version.major) .. "." .. tostring(version.minor) .. ". Reading masks still works. "
+            .. "Nothing was changed.")
     end
     if not TESTED_PROCESS[process] then
         fail("This photo uses process version " .. process .. ". Update it to the current one first "

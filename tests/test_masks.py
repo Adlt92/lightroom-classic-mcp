@@ -117,6 +117,16 @@ async def test_empty_masks_go(lr: LuaPlugin) -> None:
     assert done["photos"] == [{"local_id": 1, "removed": 1}]
 
 
+@pytest.mark.parametrize("major, minor", [(14, 5), (16, 1), (17, 0)])
+async def test_untested_lightroom_versions_are_refused(lr: LuaPlugin, major: int, minor: int) -> None:
+    lr.run(f"world.version = {{ major = {major}, minor = {minor}, revision = 0 }}")
+    with pytest.raises(Exception, match=f"This is version {major}.{minor}"):
+        await made(parts=[SKY], settings={"Exposure": -0.5})
+    assert (await use("list_masks", local_ids=[1]))["count"] == 0
+    lr.run("world.version = { major = 15, minor = 4, revision = 0 }")
+    assert (await made(parts=[SKY], settings={"Exposure": -0.5}))["mask_id"]
+
+
 async def test_old_process_version_is_refused(lr: LuaPlugin) -> None:
     lr.run('world.photos[1].settings.ProcessVersion = "11.0"')
     with pytest.raises(Exception, match="update_process_version"):
