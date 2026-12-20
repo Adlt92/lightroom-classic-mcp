@@ -142,7 +142,7 @@ function LibraryActions.importPhotos(params)
 
     local imported, already, failures, added = {}, {}, {}, {}
     for _, path in ipairs(paths) do
-        path = tostring(path)
+        path = ActionUtils.nativePath(tostring(path))
         local known = catalog:findPhotoByPath(path)
         if known then
             already[#already + 1] = { path = path, local_id = known.localIdentifier }

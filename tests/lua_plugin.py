@@ -44,9 +44,10 @@ end
 class LuaPlugin:
     """One fake Lightroom with the plugin loaded."""
 
-    def __init__(self, photos: int = 0) -> None:
+    def __init__(self, photos: int = 0, windows: bool = False) -> None:
         self.lua = LuaRuntime(unpack_returned_tuples=True)
-        self._dispatch = self.lua.eval(_LOADER)(
+        loader = _LOADER.replace("WIN_ENV = false", f"WIN_ENV = {str(windows).lower()}")
+        self._dispatch = self.lua.eval(loader)(
             str(PLUGIN_DIR), str(Path(__file__).with_name("fake_sdk.lua"))
         )
         for number in range(1, photos + 1):

@@ -37,11 +37,11 @@ function CatalogActions.getActivePhoto(_)
 end
 
 function CatalogActions.findPhotoByPath(params)
-    local path = ActionUtils.requireString(params, "path")
+    local path = ActionUtils.nativePath(ActionUtils.requireString(params, "path"))
     local catalog = ActionUtils.getCatalog()
     -- macOS stores accents in two ways. The server sends the second spelling
     -- when there is one.
-    for _, candidate in ipairs({ path, params.alternate_path }) do
+    for _, candidate in ipairs({ path, ActionUtils.nativePath(params.alternate_path) }) do
         local photo = catalog:findPhotoByPath(candidate)
         if photo then
             return { found = true, photo = ActionUtils.summaries({ photo })[1] }

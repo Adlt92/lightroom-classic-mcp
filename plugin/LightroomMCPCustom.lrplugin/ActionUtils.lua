@@ -53,6 +53,15 @@ function ActionUtils.requireString(params, name)
     return value
 end
 
+-- On Windows, Lightroom 16.0 finds a file written with / but refuses to import it. Found by
+-- Automaat/lightroom-mcp (MIT).
+function ActionUtils.nativePath(path)
+    if WIN_ENV and type(path) == "string" then
+        return (path:gsub("/", "\\"))
+    end
+    return path
+end
+
 -- Waits for the catalog instead of failing at once when Lightroom is busy.
 function ActionUtils.write(actionName, fn)
     local catalog = ActionUtils.getCatalog()

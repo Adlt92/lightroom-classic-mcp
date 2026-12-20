@@ -5,10 +5,10 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from conftest import use
+from conftest import LuaBridge, use
 from lua_plugin import LuaPlugin
 
-from lightroom_mcp_custom import gpx
+from lightroom_mcp_custom import gpx, runtime
 from lightroom_mcp_custom.tools import sharing
 
 
@@ -172,6 +172,17 @@ async def test_imports(lr: LuaPlugin) -> None:
         await use("import_with_last_settings", path="/new/a.tif")
     assert (await use("build_smart_previews", local_ids=[1, 2]))["created"] == 2
     assert (await use("build_smart_previews", local_ids=[1], delete=True))["deleted"] == 1
+
+
+async def test_windows_paths_use_backslashes(monkeypatch: pytest.MonkeyPatch) -> None:
+    windows = LuaPlugin(photos=1, windows=True)
+    monkeypatch.setattr(runtime, "bridge", LuaBridge(windows))
+    windows.run(r"world.files = { ['C:\\new\\a.tif'] = 'file' }")
+    made = await use("import_photos", paths=["C:/new/a.tif"])
+    assert windows.get("world.photos[2].raw.path") == "C:\\new\\a.tif"
+    assert [photo["path"] for photo in made["imported"]] == ["C:\\new\\a.tif"]
+    windows.run(r"world.photos[1].raw.path = 'C:\\old\\1.dng'")
+    assert (await use("find_photo_by_path", path="C:/old/1.dng"))["found"]
 
 
 async def test_publishing(lr: LuaPlugin) -> None:
