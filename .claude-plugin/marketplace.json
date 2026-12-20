@@ -1,0 +1,15 @@
+{
+  "name": "lightroom-classic-mcp",
+  "owner": { "name": "Adlt92", "url": "https://github.com/Adlt92" },
+  "metadata": { "description": "Lightroom Classic for Claude Code and Codex" },
+  "plugins": [
+    {
+      "name": "lightroom-classic",
+      "source": "./",
+      "description": "Look at, sort, edit and export photos in Adobe Lightroom Classic.",
+      "version": "0.8.0",
+      "category": "productivity",
+      "keywords": ["lightroom", "photography"]
+    }
+  ]
+}

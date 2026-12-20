@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "lightroom-classic": {
+      "type": "stdio",
+      "command": "uvx",
+      "args": ["--from", "git+https://github.com/Adlt92/lightroom-classic-mcp@v0.8.0", "lightroom-classic-mcp"],
+      "env": { "LIGHTROOM_INSTALL_PLUGIN": "1" }
+    }
+  }
+}

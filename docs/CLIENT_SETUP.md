@@ -80,6 +80,70 @@ claude mcp get lightroom-classic
 claude mcp remove lightroom-classic -s local
 ```
 
+## Plugins for Claude Code and Codex
+
+The repository is also a marketplace. In Claude Code:
+
+```text
+/plugin marketplace add Adlt92/lightroom-classic-mcp
+/plugin install lightroom-classic@lightroom-classic-mcp
+```
+
+In Codex: `codex plugin marketplace add Adlt92/lightroom-classic-mcp`, then `/plugins`.
+
+Both start the server with `uvx` from the release tag, and the server places the Lightroom plugin
+at its first start. They bring a skill, `lightroom-classic`, with the way to work: look, change,
+look again, and ask before writing ratings or keywords.
+
+## OpenCode
+
+In `~/.config/opencode/opencode.json`, or `opencode.json` in a project:
+
+```json
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "lightroom-classic": {
+      "type": "local",
+      "command": [
+        "uvx", "--from", "git+https://github.com/Adlt92/lightroom-classic-mcp@v0.8.0",
+        "lightroom-classic-mcp"
+      ],
+      "environment": { "LIGHTROOM_INSTALL_PLUGIN": "1" },
+      "enabled": true
+    }
+  }
+}
+```
+
+## Antigravity
+
+In `~/.gemini/config/mcp_config.json`, or `.agents/mcp_config.json` in a project:
+
+```json
+{
+  "mcpServers": {
+    "lightroom-classic": {
+      "command": "uvx",
+      "args": [
+        "--from", "git+https://github.com/Adlt92/lightroom-classic-mcp@v0.8.0",
+        "lightroom-classic-mcp"
+      ],
+      "env": { "LIGHTROOM_INSTALL_PLUGIN": "1" },
+      "timeoutSeconds": 600
+    }
+  }
+}
+```
+
+Or from its command line:
+`agy mcp add -e LIGHTROOM_INSTALL_PLUGIN=1 lightroom-classic -- uvx --from git+https://github.com/Adlt92/lightroom-classic-mcp@v0.8.0 lightroom-classic-mcp`.
+
+The longer timeout leaves room for exports and AI work.
+
+Other settings work in all of them: `LIGHTROOM_MCP_READ_ONLY=1` changes nothing in Lightroom,
+`LIGHTROOM_MCP_TOOLSETS=core,develop` shows fewer tools.
+
 ## Manual Config Snippet
 
 If your MCP client expects a raw command instead of a CLI helper, use:

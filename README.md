@@ -24,7 +24,32 @@ This project is not affiliated with or endorsed by Adobe.
 [latest release](https://github.com/Adlt92/lightroom-classic-mcp/releases/latest) and open it. It
 installs the server, its Python and the plugin. Then quit and reopen Lightroom once.
 
-**Claude Code or Codex on macOS**:
+**Claude Code**, as a plugin. It needs [uv](https://docs.astral.sh/uv/), which gets Python and
+the packages, and installs the Lightroom plugin at the first start:
+
+```text
+/plugin marketplace add Adlt92/lightroom-classic-mcp
+/plugin install lightroom-classic@lightroom-classic-mcp
+```
+
+On Claude Code 2.1.275 or later, one step does both:
+`/plugin install lightroom-classic --marketplace Adlt92/lightroom-classic-mcp`.
+
+**Codex**, as a plugin, with uv too: `codex plugin marketplace add Adlt92/lightroom-classic-mcp`,
+then install Lightroom Classic from the plugins list (`/plugins`). Codex documents plugins with
+remote servers best; if the server does not start, use the command below.
+
+**Any other assistant** (OpenCode, Antigravity, Cursor...) runs this command, with uv:
+
+```bash
+uvx --from git+https://github.com/Adlt92/lightroom-classic-mcp@v0.8.0 lightroom-classic-mcp
+```
+
+with the environment variable `LIGHTROOM_INSTALL_PLUGIN=1`, so that it installs the Lightroom
+plugin. Ready-made settings for OpenCode and Antigravity are in
+[docs/CLIENT_SETUP.md](docs/CLIENT_SETUP.md).
+
+**Claude Code or Codex on macOS, from a clone**:
 
 ```bash
 git clone https://github.com/Adlt92/lightroom-classic-mcp.git

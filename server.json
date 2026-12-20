@@ -1,0 +1,19 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.Adlt92/lightroom-classic-mcp",
+  "title": "Lightroom Classic",
+  "description": "Look at, sort, edit and export photos in Adobe Lightroom Classic, through a local plugin.",
+  "repository": {
+    "url": "https://github.com/Adlt92/lightroom-classic-mcp",
+    "source": "github"
+  },
+  "version": "0.8.0",
+  "packages": [
+    {
+      "registryType": "mcpb",
+      "identifier": "https://github.com/Adlt92/lightroom-classic-mcp/releases/download/v0.8.0/lightroom-classic-mcp-0.8.0.mcpb",
+      "fileSha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "transport": { "type": "stdio" }
+    }
+  ]
+}

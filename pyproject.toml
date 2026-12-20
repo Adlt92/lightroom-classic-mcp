@@ -55,6 +55,11 @@ package-dir = {"" = "src"}
 [tool.setuptools.packages.find]
 where = ["src"]
 
+# The Lightroom plugin travels with the package, so that an installation without a clone
+# (uvx, pipx) can still place it.
+[tool.setuptools.data-files]
+"share/lightroom-classic-mcp/LightroomMCPCustom.lrplugin" = ["plugin/LightroomMCPCustom.lrplugin/*.lua"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 python_files = ["test_*.py"]

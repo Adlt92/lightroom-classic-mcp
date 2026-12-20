@@ -1,0 +1,12 @@
+{
+  "name": "lightroom-classic",
+  "version": "0.8.0",
+  "description": "Look at, sort, edit and export photos in Adobe Lightroom Classic. Installs the Lightroom plugin it needs.",
+  "author": { "name": "Adlt92", "url": "https://github.com/Adlt92" },
+  "homepage": "https://github.com/Adlt92/lightroom-classic-mcp",
+  "repository": "https://github.com/Adlt92/lightroom-classic-mcp",
+  "license": "MIT",
+  "keywords": ["lightroom", "photography", "photo editing", "mcp"],
+  "mcpServers": "./.mcp.json",
+  "skills": "./skills/"
+}

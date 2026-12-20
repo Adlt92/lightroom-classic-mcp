@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -96,3 +97,40 @@ def test_one_version_everywhere() -> None:
     numbers = re.findall(r"(?:major|minor|revision) = (\d+)", read(f"{plugin}/Info.lua"))
     assert ".".join(numbers[:3]) == version
     assert f"version {version}" in read("README.md")
+    # The plugins for Claude Code and Codex, and the MCP Registry entry.
+    for manifest in (".claude-plugin/plugin.json", ".codex-plugin/plugin.json"):
+        assert json.loads(read(manifest))["version"] == version
+    assert json.loads(read(".claude-plugin/marketplace.json"))["plugins"][0]["version"] == version
+    assert f"@v{version}" in read(".mcp.json")
+    for doc in ("README.md", "docs/CLIENT_SETUP.md"):
+        assert set(re.findall(r"lightroom-classic-mcp@v([\d.]+)", read(doc))) == {version}
+    entry = json.loads(read("server.json"))
+    assert entry["version"] == version
+    assert f"/v{version}/lightroom-classic-mcp-{version}.mcpb" in entry["packages"][0]["identifier"]
+
+
+def test_the_plugins_start_the_server() -> None:
+    server = json.loads(read(".mcp.json"))["mcpServers"]["lightroom-classic"]
+    assert server["args"][-1] in read("pyproject.toml")
+    assert server["env"] == {"LIGHTROOM_INSTALL_PLUGIN": "1"}
+    codex = json.loads(read(".codex-plugin/plugin.json"))
+    assert (ROOT / codex["mcpServers"]).is_file() and (ROOT / codex["skills"]).is_dir()
+    skill = read("skills/lightroom-classic/SKILL.md")
+    assert skill.startswith("---\nname: lightroom-classic\ndescription: ")
+
+
+def test_the_registry_entry_updates(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.syspath_prepend(str(ROOT / "scripts"))
+    import update_registry_entry
+
+    entry = tmp_path / "server.json"
+    entry.write_text(read("server.json"))
+    monkeypatch.setattr(update_registry_entry, "ENTRY", entry)
+    bundle = tmp_path / "lightroom-classic-mcp-9.1.0.mcpb"
+    bundle.write_bytes(b"bundle")
+    monkeypatch.setattr(sys, "argv", ["x", str(bundle)])
+    assert update_registry_entry.main() == 0
+    written = json.loads(entry.read_text())
+    assert written["version"] == "9.1.0"
+    assert written["packages"][0]["identifier"].endswith("/v9.1.0/lightroom-classic-mcp-9.1.0.mcpb")
+    assert written["packages"][0]["fileSha256"] == hashlib.sha256(b"bundle").hexdigest()

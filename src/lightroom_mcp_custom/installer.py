@@ -15,7 +15,12 @@ import sys
 from pathlib import Path
 
 NAME = "LightroomMCPCustom.lrplugin"
-SOURCE = Path(__file__).parents[2] / "plugin" / NAME
+# In a clone, or where the package was installed with its data, as uvx and pipx do.
+SOURCES = (
+    Path(__file__).parents[2] / "plugin" / NAME,
+    Path(sys.prefix) / "share" / "lightroom-classic-mcp" / NAME,
+)
+SOURCE = next((folder for folder in SOURCES if folder.is_dir()), SOURCES[0])
 # Copies made by version 0.4.0. Two loaded copies would fight over the bridge.
 OLD_COPIES = ("Modules/LightroomMCPCustom.lrdevplugin", f"Plugins/{NAME}")
 
