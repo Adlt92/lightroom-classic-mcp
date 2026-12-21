@@ -46,7 +46,9 @@ end
 -- Lightroom first repeats what was sent. A moment later it gives IDs and leaves out sliders
 -- at rest. It drops a mask it dislikes.
 local unsettled = {}
-local function settleMasks()
+local function settleMasks(rendered)
+    -- Out of sight, a photo is only rendered when a preview is asked for.
+    if world.outOfSight and not rendered then return end
     for _, group in ipairs(unsettled) do
         world.ids = (world.ids or 0) + 1
         group.CorrectionID = group.CorrectionID or ("C" .. world.ids)
@@ -102,7 +104,11 @@ end
 function Photo:requestJpegThumbnail(w, _, callback)
     if world.module == "develop" and world.active == self then
         callback(nil, "error loading thumb")
-    elseif self.noPreview then callback(nil, "offline") else callback("JPEG" .. w) end
+    elseif self.noPreview then callback(nil, "offline")
+    else
+        if not world.rendersNothing then settleMasks(true) end
+        callback("JPEG" .. w)
+    end
     return {}
 end
 

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import uuid
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
@@ -259,3 +260,66 @@ async def test_enhance(raw: int, kind: str) -> None:
     assert changed["updated"] == 1
     off = await use("enhance_photos", kind=kind, enabled=False, local_ids=[raw])
     assert off["failed"] == 0, off["results"]
+
+
+# ── Added in 0.8.0 ───────────────────────────────────────────────
+
+
+async def test_a_write_tells_how_it_ended(raw: int, monkeypatch: pytest.MonkeyPatch) -> None:
+    from lightroom_mcp_custom import bridge
+
+    known = uuid.UUID("00000000-0000-4000-8000-000000000080")
+    monkeypatch.setattr(bridge.uuid, "uuid4", lambda: known)
+    await use("set_rating", rating=2, local_ids=[raw])
+    monkeypatch.undo()
+    found = await use("get_write_result", request_id=str(known))
+    assert found["state"] == "done", found
+    missing = await use("get_write_result", request_id=str(uuid.uuid4()))
+    assert missing["state"] == "unknown"
+
+
+async def test_upright_guides(raw: int) -> None:
+    await use("set_upright", mode="off", local_ids=[raw])
+    guides = [[[0.2, 0.1], [0.22, 0.9]], [[0.8, 0.1], [0.77, 0.9]]]
+    done = await use("set_upright_guides", guides=guides, local_id=raw)
+    assert done["status"] == "applied", done
+    kept = await settings(raw)
+    assert kept["PerspectiveUpright"] == 5 and kept.get("UprightTransform_5")
+    again = await use("set_upright_guides", guides=guides, local_id=raw)
+    assert again["status"] == "unchanged"
+    await use("set_upright", mode="off", local_ids=[raw])
+
+
+async def test_masks_out_of_sight(jpeg: int) -> None:
+    empty = (await use("create_collection", name=f"{NAME} empty"))["collection"]["local_id"]
+    try:
+        await use("show_in_library", collection_id=empty)
+        await asyncio.sleep(1)
+        done = await use("create_mask", parts=PARTS[:1], settings={"Exposure": 1}, local_ids=[jpeg])
+        mask = done["photos"][0]["mask"]["mask_id"]
+        assert mask
+        await use("delete_mask", mask_id=mask, confirm=True, local_ids=[jpeg])
+    finally:
+        await use("show_in_library", source="all")
+        await use("delete_collection", collection_id=empty, confirm=True)
+
+
+async def test_flaws_and_look_alikes(raw: int, jpeg: int) -> None:
+    items = await shown("find_dust_spots", local_id=jpeg)
+    assert items[0].type == "text" and "spots" in items[0].text
+    tilt = await use("measure_tilt", local_id=raw)
+    assert tilt["horizon_degrees"] is None or -10 <= tilt["horizon_degrees"] <= 10
+    alike = await use("find_look_alikes", local_ids=[raw, jpeg])
+    assert "groups" in alike
+
+
+async def test_screens_answer(raw: int, jpeg: int) -> None:
+    board = await use("show_culling_board", local_ids=[raw, jpeg])
+    assert {photo["local_id"] for photo in board["photos"]} == {raw, jpeg}
+    pictures = await use("get_screen_pictures", local_ids=[raw, jpeg])
+    assert set(pictures["pictures"]) == {str(raw), str(jpeg)}
+    check = await use("show_batch_check", local_ids=[raw, jpeg])
+    assert check["checked"] == 2
+    await use("save_culling_choices", choices=[{"local_id": raw, "rating": 4, "flag": "picked"}])
+    found = await use("get_photo_metadata", local_ids=[raw])
+    assert found["photo"]["rating"] == 4

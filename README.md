@@ -217,7 +217,7 @@ Parts are placed on the photo as you see it, from 0 to 1:
 ```
 
 Adobe does not document how masks are stored. So the plugin only writes them in Lightroom
-Classic 15.0 to 16.0 with process version 15.4, reads them back, and puts the previous masks back
+Classic 15.0 to 16.1 with process version 15.4, reads them back, and puts the previous masks back
 when Lightroom did not keep the new ones.
 
 ### Books, Prints And Slideshows
@@ -361,7 +361,7 @@ More detail: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 ## Requirements
 
 - macOS or Windows
-- Adobe Lightroom Classic 13.3 or later. Masks made by `create_mask` need 15.0 to 16.0, the versions where they were tested, Denoise needs 15.3, Glow and Projection need 16.0.
+- Adobe Lightroom Classic 13.3 or later. Masks made by `create_mask` need 15.0 to 16.1, the versions where they were tested, Denoise needs 15.3 (16.1 for JPEG), Glow and Projection need 16.0.
 - Python `3.10+`, except for the Claude Desktop extension, which gets its own
 - An MCP client that can launch a local command
 

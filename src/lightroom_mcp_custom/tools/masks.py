@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
 from typing import Any, Literal
 
@@ -11,6 +12,8 @@ from ..runtime import call, call_on, each_photo, targets, text, tool
 from ..validators import validate_local_settings
 
 MASK_TIMEOUT_S = 90.0
+_ID_ATTEMPTS = 10
+_ID_PAUSE_S = 1.0
 
 
 async def _call(
@@ -30,10 +33,32 @@ async def _photo(local_ids: list[int] | None) -> int:
     return ids[0]
 
 
+def _identified(stored: list[dict[str, Any]]) -> bool:
+    return all(
+        group.get("CorrectionID") and all(part.get("MaskID") for part in group["CorrectionMasks"])
+        for group in stored
+    )
+
+
 async def _stored(local_id: int) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    found = await call("develop.get_settings", {"local_ids": [local_id]})
-    settings = found["settings"]
-    return settings.get("MaskGroupBasedCorrections") or [], settings
+    """Return the masks of a photo, each with its ID, and its settings.
+
+    Lightroom gives new masks their IDs when it renders the photo, which it does not do by
+    itself for a photo out of sight. A preview makes it.
+    """
+    for attempt in range(_ID_ATTEMPTS + 1):
+        found = await call("develop.get_settings", {"local_ids": [local_id]})
+        settings = found["settings"]
+        stored = settings.get("MaskGroupBasedCorrections") or []
+        if _identified(stored):
+            return stored, settings
+        if attempt == 0:
+            await call("catalog.get_previews", {"local_ids": [local_id], "size": 1024}, MASK_TIMEOUT_S)
+        await asyncio.sleep(_ID_PAUSE_S)
+    raise RuntimeError(
+        f"Lightroom has not finished with the masks of photo {local_id}. "
+        "Show it in Lightroom, then try again. Nothing was changed."
+    )
 
 
 async def _frame(local_id: int, settings: dict[str, Any]) -> masks.Frame:

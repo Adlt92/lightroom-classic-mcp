@@ -117,7 +117,7 @@ async def test_empty_masks_go(lr: LuaPlugin) -> None:
     assert done["photos"] == [{"local_id": 1, "removed": 1}]
 
 
-@pytest.mark.parametrize("major, minor", [(14, 5), (16, 1), (17, 0)])
+@pytest.mark.parametrize("major, minor", [(14, 5), (16, 2), (17, 0)])
 async def test_untested_lightroom_versions_are_refused(lr: LuaPlugin, major: int, minor: int) -> None:
     lr.run(f"world.version = {{ major = {major}, minor = {minor}, revision = 0 }}")
     with pytest.raises(Exception, match=f"This is version {major}.{minor}"):
@@ -181,3 +181,23 @@ def test_a_turned_photo_keeps_its_points_in_place() -> None:
     assert half.stored(0, 0) == pytest.approx((0.5, 0))
     turned = masks.Frame(6000, 4000, crop=(0.2, 0.2, 0.8, 0.8), angle=10)
     assert turned.stored(0.5, 0.5) == pytest.approx((0.5, 0.5))
+
+
+async def test_a_photo_out_of_sight_still_gets_mask_ids(lr: LuaPlugin) -> None:
+    lr.run("world.outOfSight = true")
+    first = await made(parts=[{**LINE, "mode": "add"}])
+    second = await made(parts=[{**LINE, "mode": "add"}])
+    assert first["mask_id"] and second["mask_id"] and first["mask_id"] != second["mask_id"]
+
+
+async def test_masks_without_ids_are_never_built_upon(
+    lr: LuaPlugin, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(tools, "_ID_PAUSE_S", 0)
+    lr.run("world.outOfSight = true; world.rendersNothing = true")
+    await made(parts=[{**LINE, "mode": "add"}])
+    with pytest.raises(Exception, match="has not finished with the masks of photo 1"):
+        await made(parts=[{**LINE, "mode": "add"}])
+    # Once Lightroom renders the photo, reading the masks is enough to go on.
+    lr.run("world.rendersNothing = nil")
+    assert (await use("list_masks", local_ids=[1]))["masks"][0]["mask_id"]

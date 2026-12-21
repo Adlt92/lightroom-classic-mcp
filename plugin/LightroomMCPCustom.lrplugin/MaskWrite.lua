@@ -4,6 +4,8 @@
 -- Lightroom did not keep them as sent. The order of steps and the fields Lightroom
 -- rewrites by itself follow Automaat/lightroom-mcp (MIT, see THIRD_PARTY_NOTICES.md).
 local LrApplication = import "LrApplication"
+local LrDate = import "LrDate"
+local LrTasks = import "LrTasks"
 
 local ActionUtils = require "ActionUtils"
 local DevelopSession = require "DevelopSession"
@@ -17,11 +19,13 @@ local KEY = "MaskGroupBasedCorrections"
 -- The versions where writing masks was checked on a throwaway catalog. Adobe does not document
 -- the format, and a later version may store masks another way.
 local FIRST_TESTED = { 15, 0 }
-local LAST_TESTED = { 16, 0 }
+local LAST_TESTED = { 16, 1 }
 local TESTED_PROCESS = { ["15.4"] = true }
 local READ_BACK_SECONDS = 4
 -- Busy with other photos, Lightroom has taken twelve seconds to give a new mask its ID.
 local ID_SECONDS = 20
+local RENDER_SECONDS = 5
+local RENDER_EDGE = 1024
 local COMPUTE_SECONDS = 120
 local TOLERANCE = 0.0001
 
@@ -166,8 +170,27 @@ local function identified(groups)
     return true
 end
 
+-- Lightroom gives the IDs when it renders the photo, and by itself it only renders what is on
+-- screen. Asking for a preview makes it render the others.
+local function waitForIds(photo)
+    local request -- Lightroom cancels a request whose object is no longer referenced.
+    local deadline = LrDate.currentTime() + ID_SECONDS
+    repeat
+        if not DevelopSession.isOpen(photo) then
+            local ok, made = LrTasks.pcall(function()
+                return photo:requestJpegThumbnail(RENDER_EDGE, RENDER_EDGE, function() end)
+            end)
+            request = ok and made or request
+        end
+        if waitFor(function() return identified((masksOf(photo))) end, RENDER_SECONDS) then
+            return true
+        end
+    until LrDate.currentTime() >= deadline
+    return false
+end
+
 local function kept(photo, groups)
-    waitFor(function() return identified((masksOf(photo))) end, ID_SECONDS)
+    waitForIds(photo)
     local problems
     waitFor(function()
         local now = masksOf(photo)

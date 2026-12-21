@@ -20,7 +20,10 @@ async def enhance_photos(
     amount: int = 50,
     local_ids: list[int] | None = None,
 ) -> dict[str, Any]:
-    """Turn Denoise, Raw Details or Super Resolution on or off. Needs raw files.
+    """Turn Denoise, Raw Details or Super Resolution on or off.
+
+    Raw Details needs a raw file. Denoise also works on JPEG from Lightroom 16.1. A photo
+    that cannot have it is skipped, with the reason.
 
     amount, 1 to 100, is for denoise only. Lightroom computes the result in the
     background. Photos not reached in four minutes are listed as remaining_ids.

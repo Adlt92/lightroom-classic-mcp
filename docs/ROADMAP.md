@@ -50,7 +50,9 @@ read-back and a way back. **Own**: done by this server, outside Lightroom.
 - Dust spots circled on the image, and tilted horizons measured (**Own**)
 - How a write ended when its reply was lost (`get_write_result`)
 - Windows: files given with / are imported and found. Process versions are read as numbers here, so other languages do not matter
-- Masks written only in the versions where they were tested: 15.0 to 16.0
+- Masks written only in the versions where they were tested: 15.0 to 16.1
+- Masks on photos that are out of sight in Lightroom: they get their ID at once
+- Denoise on JPEG, new in Lightroom 16.1
 - Screens in the conversation (MCP Apps): culling board, before and after slider, series check
 
 ## In progress
@@ -87,7 +89,6 @@ Lightroom, so it is left out on purpose.
 
 ## To do
 
-- Masks on Lightroom 16.1: run the live tests there, then allow it (**Format**)
 - Copied color-range samples on turned photos: check that they keep their place, as Automaat/lightroom-mcp found they may not (**Format**)
 - HDR settings: say in the tools that they are written without a check of the rendered result
 
